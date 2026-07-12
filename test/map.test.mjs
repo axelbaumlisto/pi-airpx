@@ -5,6 +5,11 @@
  * cross-language parity test and NOT a network test. The fixture uses
  * UNDISCOUNTED `pricing` only (no live `effective_pricing`) so it never rots.
  *
+ * NOTE: the on-disk cache semantics in extensions/index.ts (success ⇒ REPLACE
+ * with the fresh response; failure ⇒ fall back to last-good; no cache +
+ * failure ⇒ register empty) are I/O-bound and are validated LIVE, not here —
+ * we deliberately keep these tests network-free and non-flaky.
+ *
  * Run: node --experimental-strip-types --test
  */
 

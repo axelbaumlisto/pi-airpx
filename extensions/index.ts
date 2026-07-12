@@ -16,6 +16,17 @@
  * Auth is an `sk-proxy-...` key entered via `/login airpx` (stored in
  * ~/.pi/agent/auth.json), or the AIRPX_API_KEY env var.
  *
+ * Cache semantics: the on-disk cache (~/.pi/agent/airpx-catalog.json) is a
+ * LAST-GOOD SNAPSHOT, not a union. A successful fetch REPLACES the cache with
+ * exactly the fresh response (so removed/re-priced upstream models don't
+ * linger, and AIRPX_ALL_MODELS never permanently pollutes the default list).
+ * The cache is read for registration ONLY when a fetch fails, so pi still
+ * boots with the last-good list.
+ *
+ * `/login` additionally validates the entered key with an explicit KEYED probe
+ * before saving credentials — a bad/mistyped key is rejected, not silently
+ * saved.
+ *
  * Usage:
  *   pi -e ./extensions/index.ts        # then: /login airpx  → paste sk-proxy-...
  *   AIRPX_API_KEY=sk-proxy-... pi -e ./extensions/index.ts
@@ -81,7 +92,7 @@ function loadCache(): PiModel[] {
 	}
 }
 
-/** Persist the cache. Never throws. */
+/** Persist the cache (replacing any previous snapshot). Never throws. */
 function saveCache(models: PiModel[]): void {
 	try {
 		mkdirSync(dirname(CACHE_PATH), { recursive: true });
@@ -89,18 +100,6 @@ function saveCache(models: PiModel[]): void {
 	} catch {
 		// best-effort; a failed cache write must not break boot
 	}
-}
-
-/**
- * Merge freshly fetched models with cached ones by id: add new, update
- * existing, NEVER delete. This means a transient smaller response never loses
- * previously-seen models.
- */
-function mergeById(cached: PiModel[], fresh: PiModel[]): PiModel[] {
-	const byId = new Map<string, PiModel>();
-	for (const m of cached) byId.set(m.id, m);
-	for (const m of fresh) byId.set(m.id, m); // fresh wins on conflict
-	return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 // ── fetch ───────────────────────────────────────────────────────────────────
@@ -142,6 +141,53 @@ async function fetchCatalog(key?: string): Promise<PiModel[]> {
 	return mapCatalog(payload.data ?? []);
 }
 
+/**
+ * Explicit KEYED validation probe used by `/login`: `GET /models` WITH the key
+ * (unlike the default anon catalog fetch, which never surfaces auth errors).
+ *
+ * - 401/403 → throw KeyRejectedError (caller rejects the login; nothing saved).
+ * - Non-auth failure (network/timeout/5xx) → resolve without throwing so we do
+ *   NOT block login; the caller degrades to the last-good cache.
+ */
+async function validateKey(k: string): Promise<void> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+	let res: Response;
+	try {
+		// NOTE: GET /v1/models is ANONYMOUS (that's how we fetch the main list),
+		// so it does NOT validate the key. Use POST /v1/messages/count_tokens —
+		// it requires a valid sk-proxy key (401 on bad key) and is FREE (token
+		// counting, no upstream inference / no spend).
+		res = await fetch(`${baseUrl()}/messages/count_tokens`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${k}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				model: "claude-opus-4-8",
+				messages: [{ role: "user", content: "hi" }],
+			}),
+			signal: controller.signal,
+		});
+	} catch (err) {
+		// Network/timeout: don't block login (graceful degradation).
+		console.error(
+			`[pi-airpx] could not verify key (network); saving anyway: ${(err as Error).message}`,
+		);
+		return;
+	} finally {
+		clearTimeout(timer);
+	}
+	if (res.status === 401 || res.status === 403) {
+		throw new KeyRejectedError(`key rejected (HTTP ${res.status})`);
+	}
+	if (!res.ok) {
+		// Server-side hiccup (5xx etc.): don't block login either.
+		console.error(`[pi-airpx] could not verify key (HTTP ${res.status}); saving anyway`);
+	}
+}
+
 // ── provider registration ────────────────────────────────────────────────────
 
 /** Register (or replace) the provider with a given (possibly empty) model list. */
@@ -165,14 +211,11 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
 				});
 				const k = entered.trim();
 				if (!k) throw new Error("No key entered");
-				// Fetch the catalog and (re)register the provider live — pi's
-				// registerProvider replaces the existing provider (no duplicate),
-				// and post-load calls apply immediately (no /reload).
+				// Validate the key with an explicit KEYED probe BEFORE saving —
+				// otherwise a bogus key would be saved silently (the default
+				// catalog fetch is anonymous and never surfaces auth errors).
 				try {
-					const fresh = await fetchCatalog(k);
-					const merged = mergeById(loadCache(), fresh);
-					saveCache(merged);
-					register(pi, undefined, merged);
+					await validateKey(k);
 				} catch (err) {
 					if (err instanceof KeyRejectedError) {
 						// Surface a clear error and DO NOT save credentials.
@@ -180,16 +223,14 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
 							"airpx key rejected — check your sk-proxy key and try again.",
 						);
 					}
-					// Non-auth failure (network/timeout): keep the key but register
-					// from cache so the user is still logged in.
-					const cached = loadCache();
-					register(pi, undefined, cached);
-					if (cached.length === 0) {
-						throw new Error(
-							`Catalog fetch failed and no cache available: ${(err as Error).message}`,
-						);
-					}
+					throw err;
 				}
+				// Key is valid: register the DEFAULT catalog (anon main list unless
+				// AIRPX_ALL_MODELS=1). We validated WITH the key, but the registered
+				// model set stays the anon main list by default — we do NOT register
+				// the full keyed catalog just because validation used the key. Live
+				// re-register applies immediately (no /reload). Never throws.
+				await loadAndRegister(pi, k);
 				return {
 					refresh: k,
 					access: k,
@@ -206,19 +247,30 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
 	} as never);
 }
 
-// ── async factory (must NEVER throw) ─────────────────────────────────────────
-
-export default async function (pi: ExtensionAPI): Promise<void> {
-	const key = resolveKey();
-	let models: PiModel[] = [];
+/**
+ * Shared "fetch default catalog → replace cache → register" flow used by BOTH
+ * the startup factory and `/login`.
+ *
+ * Cache contract:
+ *   - SUCCESS ⇒ the fresh response REPLACES the cache (last-good snapshot);
+ *     register exactly the fresh list.
+ *   - FAILURE with a cache present ⇒ register the last-good cache so pi boots.
+ *   - FAILURE with no cache ⇒ register an empty list (pi still boots; /login
+ *     stays available).
+ *
+ * NEVER throws — the factory must not throw and login must not fail on a
+ * transient catalog error after the key was already validated.
+ */
+async function loadAndRegister(pi: ExtensionAPI, key: string | undefined): Promise<void> {
+	let models: PiModel[];
 	try {
 		// Main list is anonymous; only the AIRPX_ALL_MODELS=1 path uses the key.
 		const fresh = await fetchCatalog(key);
-		models = mergeById(loadCache(), fresh);
-		saveCache(models);
+		// Success: fresh REPLACES the cache (no merge/union — last-good snapshot).
+		saveCache(fresh);
+		models = fresh;
 	} catch (err) {
-		// Any failure: fall back to last-good cache so pi still boots with
-		// whatever models we've previously seen.
+		// Any failure: fall back to the last-good cache so pi still boots.
 		models = loadCache();
 		if (err instanceof KeyRejectedError) {
 			console.error("[pi-airpx] key rejected; using cached catalog (stale)");
@@ -232,4 +284,10 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	}
 	// Register regardless — even an empty list keeps /login airpx working.
 	register(pi, key, models);
+}
+
+// ── async factory (must NEVER throw) ─────────────────────────────────────────
+
+export default async function (pi: ExtensionAPI): Promise<void> {
+	await loadAndRegister(pi, resolveKey());
 }

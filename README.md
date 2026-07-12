@@ -69,11 +69,14 @@ client pointed at `https://airpx.cc/v1`.
 
 - **async factory** resolves a key (`auth.json` `airpx` entry → `AIRPX_API_KEY`),
   fetches `/v1/models` (anonymously by default), maps → `pi.registerProvider("airpx", { models })`.
-- **`/login airpx`** prompts for the key, fetches the catalog immediately, and
-  re-registers the provider live (no `/reload`).
-- A last-good on-disk cache (`~/.pi/agent/airpx-catalog.json`) is merged by id
-  so a transient smaller response never drops previously-seen models, and pi
-  still boots offline.
+- **`/login airpx`** prompts for the key, **validates it** with an explicit
+  keyed probe (a bad/mistyped key is rejected, not silently saved), then
+  fetches the default catalog and re-registers the provider live (no `/reload`).
+- The on-disk cache (`~/.pi/agent/airpx-catalog.json`) is a **last-good
+  snapshot**: a successful fetch **replaces** it with exactly the fresh
+  response (so removed/re-priced models don't linger, and `AIRPX_ALL_MODELS`
+  never permanently pollutes the default list); the cache is used only as a
+  **fallback** when a fetch fails, so pi still boots offline.
 
 ## Field mapping (proxy → pi)
 
