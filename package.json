@@ -1,0 +1,27 @@
+{
+  "name": "pi-airpx",
+  "version": "0.1.0",
+  "description": "Login to the airpx LLM proxy with an API key and auto-import the allowed model catalog (prices, context windows, reasoning, vision) into pi.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "provider",
+    "proxy",
+    "airpx"
+  ],
+  "files": [
+    "extensions",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/index.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
