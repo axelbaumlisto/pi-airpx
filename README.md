@@ -1,8 +1,20 @@
 # pi-airpx
 
-Log in to the **airpx** LLM proxy with an `sk-proxy-…` key and auto-import its
-model catalog (prices, context windows, reasoning/vision flags) into pi —
-instead of hand-maintaining hundreds of entries in `models.json`.
+[![npm](https://img.shields.io/npm/v/pi-airpx)](https://www.npmjs.com/package/pi-airpx)
+
+Log in to the **airpx LLM proxy** with an `sk-proxy-…` key and auto-import its
+model catalog (prices, context windows, reasoning/vision flags) into the
+[pi coding agent](https://github.com/earendil-works/pi-mono) — instead of
+hand-maintaining hundreds of entries in `models.json`.
+
+- **Proxy:** https://airpx.cc — OpenAI-compatible endpoint at `https://airpx.cc/v1`
+- **Package:** https://www.npmjs.com/package/pi-airpx
+- **Source:** https://github.com/axelbaumlisto/pi-airpx
+
+The airpx proxy is an OpenAI-/Anthropic-compatible gateway that routes one
+`sk-proxy-…` key to many upstream models (Claude, GPT, Gemini, Kimi, DeepSeek,
+GLM, Qwen, Grok, …) with pooled keys, fallback routing, and unified pricing.
+This plugin makes those models appear natively in pi's `/model` picker.
 
 By default the plugin loads the proxy's **main list**: the anonymous
 `GET https://airpx.cc/v1/models` response (`proxy_public_models`, the ~33
@@ -30,11 +42,20 @@ Or via env var (no `/login` needed):
 AIRPX_API_KEY=sk-proxy-... pi -e ./extensions/index.ts
 ```
 
-As a package (add to `~/.pi/agent/settings.json` → `packages`):
+As an installed package — add to `~/.pi/agent/settings.json` → `packages`:
 
 ```json
 { "packages": ["npm:pi-airpx"] }
 ```
+
+pi installs it from npm automatically. Then run `/login airpx` once and paste
+your `sk-proxy-…` key (get one at https://airpx.cc).
+
+### Get a key
+
+Sign in at **https://airpx.cc**, create an `sk-proxy-…` API key, and use it with
+`/login airpx` or `AIRPX_API_KEY`. The same key works with any OpenAI-compatible
+client pointed at `https://airpx.cc/v1`.
 
 ## Config
 

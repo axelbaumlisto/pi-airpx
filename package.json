@@ -1,9 +1,17 @@
 {
   "name": "pi-airpx",
   "version": "0.1.0",
-  "description": "Login to the airpx LLM proxy with an API key and auto-import the allowed model catalog (prices, context windows, reasoning, vision) into pi.",
+  "description": "Log in to the airpx LLM proxy (https://airpx.cc) with an sk-proxy API key and auto-import its model catalog (prices, context windows, reasoning, vision) into the pi coding agent.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axelbaumlisto/pi-airpx.git"
+  },
+  "homepage": "https://github.com/axelbaumlisto/pi-airpx#readme",
+  "bugs": {
+    "url": "https://github.com/axelbaumlisto/pi-airpx/issues"
+  },
   "scripts": {
     "test": "node --experimental-strip-types --test"
   },
@@ -17,6 +25,8 @@
   ],
   "files": [
     "extensions",
+    "src",
+    "docs",
     "README.md"
   ],
   "pi": {
