@@ -93,6 +93,11 @@ npm test
 Pure, offline unit tests of the mapper (`src/map.ts`) against a frozen fixture
 (`test/fixtures/v1_models.sample.json`) — no network.
 
+## Architecture
+
+For the design rationale (module boundary, SOLID/DRY/KISS walkthrough, data
+flow, failure model, extension points) see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## TODO / open
 
 - Map `thinkingLevelMap` from `supported_parameters` (xhigh/max) per model.
