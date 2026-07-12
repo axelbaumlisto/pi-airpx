@@ -4,6 +4,9 @@
   "description": "Login to the airpx LLM proxy with an API key and auto-import the allowed model catalog (prices, context windows, reasoning, vision) into pi.",
   "type": "module",
   "license": "MIT",
+  "scripts": {
+    "test": "node --experimental-strip-types --test"
+  },
   "keywords": [
     "pi-package",
     "pi-extension",

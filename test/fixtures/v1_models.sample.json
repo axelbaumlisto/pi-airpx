@@ -1,0 +1,72 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "gpt-5.5",
+      "display_name": "GPT-5.5",
+      "reasoning": true,
+      "supports_vision": true,
+      "supports_tools": true,
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "supported_parameters": ["reasoning_effort", "tools", "temperature"],
+      "pricing": { "input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5 }
+    },
+    {
+      "id": "kimi-for-coding",
+      "display_name": "Kimi (raw catalog name)",
+      "reasoning": true,
+      "supports_vision": false,
+      "context_window": 262144,
+      "max_output_tokens": 32768,
+      "supported_parameters": ["tools"],
+      "pricing": { "input": 0.6, "output": 2.5 }
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "display_name": "GPT-5.3 Codex",
+      "reasoning": true,
+      "supports_vision": false,
+      "context_window": 400000,
+      "max_output_tokens": 128000,
+      "supported_parameters": ["reasoning_effort"],
+      "pricing": { "input": 2, "output": 8, "cache_read": 0.5 }
+    },
+    {
+      "id": "claude-opus-4.6",
+      "alias_of": "claude-opus-4-6"
+    },
+    {
+      "id": "anthropic"
+    },
+    {
+      "id": "legacy-model",
+      "display_name": "Legacy Model",
+      "reasoning": false,
+      "supports_vision": false,
+      "context_window": 0,
+      "max_output_tokens": 0,
+      "pricing": { "input": 0.5, "output": 1.5 }
+    },
+    {
+      "id": "airpx-embed-free",
+      "display_name": "Free Service Model",
+      "reasoning": false,
+      "supports_vision": false,
+      "is_free": true,
+      "context_window": 32768,
+      "max_output_tokens": 8192,
+      "pricing": { "input": 0, "output": 0 }
+    },
+    {
+      "id": "chat-basic",
+      "display_name": "Chat Basic",
+      "reasoning": false,
+      "supports_vision": false,
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "supported_parameters": ["temperature"],
+      "pricing": { "input": 0.3, "output": 0.9, "cache_read": 0.03, "cache_write": 0.4 }
+    }
+  ]
+}
