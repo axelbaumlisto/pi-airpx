@@ -77,6 +77,9 @@ client pointed at `https://airpx.cc/v1`.
   response (so removed/re-priced models don't linger, and `AIRPX_ALL_MODELS`
   never permanently pollutes the default list); the cache is used only as a
   **fallback** when a fetch fails, so pi still boots offline.
+- **First-run hint:** with no key configured the models load but pi keeps them
+  unavailable in `/model` until auth is set (documented pi behavior), so the
+  plugin prints a one-line hint pointing you to `/login airpx`.
 
 ## Field mapping (proxy → pi)
 

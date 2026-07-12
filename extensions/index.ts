@@ -284,6 +284,18 @@ async function loadAndRegister(pi: ExtensionAPI, key: string | undefined): Promi
 	}
 	// Register regardless — even an empty list keeps /login airpx working.
 	register(pi, key, models);
+
+	// First-run onboarding hint: with no key configured the models are loaded but
+	// pi keeps them UNAVAILABLE in /model until auth is set (documented pi
+	// behavior). Tell the user exactly what to do instead of showing an empty
+	// picker with no explanation.
+	if (!key) {
+		console.error(
+			`[pi-airpx] no API key configured — run "/login airpx" and paste your ` +
+				`sk-proxy key to enable ${models.length || "the"} model(s). ` +
+				`Get a key at https://airpx.cc`,
+		);
+	}
 }
 
 // ── async factory (must NEVER throw) ─────────────────────────────────────────
