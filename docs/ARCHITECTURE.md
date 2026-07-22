@@ -101,8 +101,8 @@ fixture and zero mocks.
   overrides can never diverge between them.
 - **One inclusion rule.** "Is this row loadable?" is answered once, by
   `isAlias` + `isPseudoRow`, and reused by both `mapCatalog` and the tests.
-- **One cache-merge rule.** `mergeById` is the single upsert implementation,
-  used by both the startup factory and the `/login` path.
+- **One cache rule.** A successful fetch replaces the last-good snapshot exactly;
+  fallback reads the same cache from both startup and `/login` paths.
 - **Deliberately NOT shared with the server.** The Python `agent_config.py`
   projection and this TS mapper serve *different consumers on different
   lifecycles*; forcing a cross-language "single source" would couple two
@@ -146,22 +146,24 @@ fetchCatalog(key?)                         fetchCatalog(key)
       │                                            │
 mapCatalog(rows)  ── skip alias/pseudo, map, override
       │                                            │
-mergeById(loadCache(), fresh)  ── upsert: add/update, NEVER delete
+fresh catalog (successful fetch) ── replaces last-good cache exactly
       │                                            │
-saveCache(union)                            saveCache(union)
+saveCache(fresh)                           saveCache(fresh)
       │                                            │
-register(pi, key, union)  ── provider "airpx", compat.supportsDeveloperRole=false
+register(pi, key, fresh)  ── provider "airpx"
 ```
 
 ### Two invariants worth calling out
 
-1. **`compat.supportsDeveloperRole: false`** on the provider is mandatory —
-   without it claude-* models stream empty (the proxy doesn't understand the
-   OpenAI `developer` role). This is set once, at the single registration site.
-2. **Upsert never deletes.** `mergeById` unions cache with the fresh fetch so a
-   transient/partial response can't blank the picker, and pi always boots with
-   the last-good set even offline. (Trade-off: once `AIRPX_ALL_MODELS=1` widens
-   the cache, the default run won't prune it back — documented behavior.)
+1. **Developer-role handling lives in the proxy.** pi may send OpenAI's
+   `developer` role to airpx; the proxy normalizes it for non-OpenAI upstreams
+   (Anthropic/Kimi/Gemini/GLM/etc.) and preserves it for OpenAI/Responses routes.
+   Do not force `compat.supportsDeveloperRole=false` at the plugin level — that
+   would unnecessarily downgrade OpenAI-family models.
+2. **Successful fetch replaces the cache exactly.** The cache is a last-good
+   snapshot, not a union. Removed/re-priced models disappear on the next
+   successful main-list fetch, and `AIRPX_ALL_MODELS=1` never permanently pollutes
+   the default list.
 
 ---
 

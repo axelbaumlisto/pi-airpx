@@ -196,9 +196,6 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
 		name: "airpx (LLM proxy)",
 		baseUrl: baseUrl(),
 		api: "openai-completions" as Api,
-		// Provider-level compat: claude-* models stream empty without this
-		// because the proxy does not understand the OpenAI `developer` role.
-		compat: { supportsDeveloperRole: false },
 		// apiKey is used when logging in via env/auth-file api_key; oauth.getApiKey
 		// takes over when the credential is an oauth entry from /login.
 		...(key ? { apiKey: key } : {}),
