@@ -30,6 +30,34 @@ export interface CatalogResult {
 }
 
 /**
+ * A live API that returns ZERO models is a broken/half-deployed upstream, not a
+ * catalog that legitimately became empty: airpx fails /readyz on an empty model
+ * registry, and its deploy gate requires /v1/models to contain at least one id.
+ * Treating it as authoritative would wipe a good cache and leave pi with no
+ * models, so it is handled like a fetch failure.
+ */
+class EmptyCatalogError extends Error {}
+
+/** Run a side effect that must never break catalog resolution. */
+function attempt<T>(effect: () => T, fallback: T): T {
+	try {
+		return effect();
+	} catch {
+		return fallback;
+	}
+}
+
+/** Explain a degraded outcome. Pure: message text lives in exactly one place. */
+function describeFailure(err: unknown, hasCache: boolean): string {
+	const suffix = hasCache ? "using cached catalog (stale)" : "no cache available; registering empty";
+	if (err instanceof KeyRejectedError) return `key rejected; ${suffix}`;
+	if (err instanceof EmptyCatalogError) {
+		return `upstream returned no models (likely mid-deploy); ${suffix}`;
+	}
+	return `catalog fetch failed (${(err as Error).message}); ${suffix}`;
+}
+
+/**
  * Resolve the catalog to register.
  *
  * Contract:
@@ -45,28 +73,13 @@ export interface CatalogResult {
 export async function resolveCatalog(deps: CatalogDeps): Promise<CatalogResult> {
 	try {
 		const fresh = await deps.fetchModels();
-		// Best-effort cache write: losing the cache is recoverable, losing the
-		// freshly fetched list is not.
-		try {
-			deps.writeCache(fresh);
-		} catch {
-			// ignore
-		}
+		if (fresh.length === 0) throw new EmptyCatalogError();
+		// Best-effort: losing the cache is recoverable, losing the fresh list is not.
+		attempt(() => deps.writeCache(fresh), undefined);
 		return { models: fresh, source: "fresh" };
 	} catch (err) {
-		let cached: PiModel[] = [];
-		try {
-			cached = deps.readCache() ?? [];
-		} catch {
-			cached = [];
-		}
-		if (err instanceof KeyRejectedError) {
-			deps.log("key rejected; using cached catalog (stale)");
-		} else if (cached.length > 0) {
-			deps.log("catalog fetch failed; using cached catalog (stale)");
-		} else {
-			deps.log(`catalog fetch failed and no cache; registering empty: ${(err as Error).message}`);
-		}
+		const cached = attempt(() => deps.readCache() ?? [], []);
+		deps.log(describeFailure(err, cached.length > 0));
 		return cached.length > 0
 			? { models: cached, source: "cache" }
 			: { models: [], source: "empty" };
