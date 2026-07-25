@@ -42,6 +42,13 @@ import type {
 	OAuthCredentials,
 	OAuthLoginCallbacks,
 } from "@earendil-works/pi-ai";
+import {
+	type CatalogDeps,
+	KeyRejectedError,
+	parseCachedModels,
+	resolveCatalog,
+	resolveKey as resolveKeyPolicy,
+} from "../src/catalog.ts";
 import { type PiModel, type ProxyModel, mapCatalog } from "../src/map.ts";
 
 const PROVIDER = "airpx";
@@ -57,54 +64,33 @@ function useAllModels(): boolean {
 	return process.env.AIRPX_ALL_MODELS === "1";
 }
 
-// ── credential resolution ───────────────────────────────────────────────────
+// ── injected I/O (policy lives in src/catalog.ts) ───────────────────────────
 
-/** Read a stored key for the airpx provider from auth.json (api_key or oauth). */
-function keyFromAuthFile(): string | undefined {
-	try {
-		const raw = readFileSync(join(homedir(), ".pi", "agent", "auth.json"), "utf8");
-		const auth = JSON.parse(raw) as Record<
-			string,
-			{ type?: string; key?: string; access?: string }
-		>;
-		const entry = auth[PROVIDER];
-		if (!entry) return undefined;
-		return entry.key || entry.access || undefined;
-	} catch {
-		return undefined;
-	}
-}
-
+/** Resolve the credential from auth.json, then the environment. */
 function resolveKey(): string | undefined {
-	return keyFromAuthFile() || process.env.AIRPX_API_KEY || undefined;
+	let authBody: string | undefined;
+	try {
+		authBody = readFileSync(join(homedir(), ".pi", "agent", "auth.json"), "utf8");
+	} catch {
+		authBody = undefined;
+	}
+	return resolveKeyPolicy(authBody, process.env);
 }
 
-// ── last-good on-disk cache ─────────────────────────────────────────────────
-
-/** Load the last-good cached model list (raw pi models). Never throws. */
-function loadCache(): PiModel[] {
-	try {
-		const raw = readFileSync(CACHE_PATH, "utf8");
-		const parsed = JSON.parse(raw) as { models?: PiModel[] };
-		return Array.isArray(parsed.models) ? parsed.models : [];
-	} catch {
-		return [];
-	}
-}
-
-/** Persist the cache (replacing any previous snapshot). Never throws. */
-function saveCache(models: PiModel[]): void {
-	try {
-		mkdirSync(dirname(CACHE_PATH), { recursive: true });
-		writeFileSync(CACHE_PATH, JSON.stringify({ models }, null, 2));
-	} catch {
-		// best-effort; a failed cache write must not break boot
-	}
+/** Build the real side effects for resolveCatalog(). */
+function catalogDeps(key: string | undefined): CatalogDeps {
+	return {
+		fetchModels: () => fetchCatalog(key),
+		readCache: () => parseCachedModels(readFileSync(CACHE_PATH, "utf8")),
+		writeCache: (models) => {
+			mkdirSync(dirname(CACHE_PATH), { recursive: true });
+			writeFileSync(CACHE_PATH, JSON.stringify({ models }, null, 2));
+		},
+		log: (message) => console.error(`[pi-airpx] ${message}`),
+	};
 }
 
 // ── fetch ───────────────────────────────────────────────────────────────────
-
-class KeyRejectedError extends Error {}
 
 /**
  * Fetch the model catalog and map it.
@@ -259,26 +245,7 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
  * transient catalog error after the key was already validated.
  */
 async function loadAndRegister(pi: ExtensionAPI, key: string | undefined): Promise<void> {
-	let models: PiModel[];
-	try {
-		// Main list is anonymous; only the AIRPX_ALL_MODELS=1 path uses the key.
-		const fresh = await fetchCatalog(key);
-		// Success: fresh REPLACES the cache (no merge/union — last-good snapshot).
-		saveCache(fresh);
-		models = fresh;
-	} catch (err) {
-		// Any failure: fall back to the last-good cache so pi still boots.
-		models = loadCache();
-		if (err instanceof KeyRejectedError) {
-			console.error("[pi-airpx] key rejected; using cached catalog (stale)");
-		} else if (models.length > 0) {
-			console.error("[pi-airpx] catalog fetch failed; using cached catalog (stale)");
-		} else {
-			console.error(
-				`[pi-airpx] catalog fetch failed and no cache; registering empty: ${(err as Error).message}`,
-			);
-		}
-	}
+	const { models } = await resolveCatalog(catalogDeps(key));
 	// Register regardless — even an empty list keeps /login airpx working.
 	register(pi, key, models);
 

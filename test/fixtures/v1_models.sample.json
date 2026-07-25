@@ -14,8 +14,13 @@
     {
       "id": "opus-5(400k)",
       "alias_of": "claude-opus-5",
+      "display_name": "Claude Opus 5 (400K profile)",
+      "reasoning": true,
+      "supports_vision": true,
       "context_window": 400000,
-      "max_output_tokens": 128000
+      "max_output_tokens": 128000,
+      "supported_parameters": ["tools"],
+      "pricing": { "input": 5, "output": 25, "cache_read": 0.5, "cache_write": 6.25 }
     },
     {
       "id": "gpt-5.5",

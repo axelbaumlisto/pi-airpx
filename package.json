@@ -13,7 +13,9 @@
     "url": "https://github.com/axelbaumlisto/pi-airpx/issues"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test"
+    "typecheck": "tsc",
+    "test:unit": "node --experimental-strip-types --test",
+    "test": "npm run typecheck && npm run test:unit"
   },
   "keywords": [
     "pi-package",
@@ -36,5 +38,23 @@
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "^0.82.1",
+    "@earendil-works/pi-coding-agent": "^0.82.1",
+    "@types/node": "^26.1.1",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
   }
 }

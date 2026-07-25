@@ -5,11 +5,6 @@
  * cross-language parity test and NOT a network test. The fixture uses
  * UNDISCOUNTED `pricing` only (no live `effective_pricing`) so it never rots.
  *
- * NOTE: the on-disk cache semantics in extensions/index.ts (success ⇒ REPLACE
- * with the fresh response; failure ⇒ fall back to last-good; no cache +
- * failure ⇒ register empty) are I/O-bound and are validated LIVE, not here —
- * we deliberately keep these tests network-free and non-flaky.
- *
  * Run: node --experimental-strip-types --test
  */
 
@@ -22,8 +17,16 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Dynamic import so --experimental-strip-types can strip the .ts on load.
-const { toPiModel, deriveThinking, apiFromCatalog, _OVERRIDES, isAlias, isProfileAlias, isPseudoRow, mapCatalog } =
-	await import("../src/map.ts");
+const {
+	API_OVERRIDES,
+	DISPLAY_NAME_OVERRIDES,
+	ID_OVERRIDES,
+	apiFromCatalog,
+	isAlias,
+	isPseudoRow,
+	mapCatalog,
+	toPiModel,
+} = await import("../src/map.ts");
 
 const fixture = JSON.parse(
 	readFileSync(join(__dirname, "fixtures", "v1_models.sample.json"), "utf8"),
@@ -43,21 +46,40 @@ function mapped() {
 	return { list, byId };
 }
 
+// ── row filtering ────────────────────────────────────────────────────────────
+
 test("mapCatalog excludes alias and pseudo rows but keeps real models", () => {
 	const { byId } = mapped();
 	assert.equal(byId.has("claude-opus-4.6"), false, "alias row must be excluded");
 	assert.equal(byId.has("anthropic"), false, "pseudo provider-group row must be excluded");
-	assert.equal(byId.has("opus-5(400k)"), false, "profile aliases must be excluded");
-	// Real models present:
 	for (const id of ["opus-5", "gpt-5.5", "kimi-for-coding", "gpt-5.3-codex", "chat-basic", "airpx-embed-free"]) {
 		assert.ok(byId.has(id), `expected real model ${id} to be mapped`);
 	}
 });
 
-test("alias/profile/pseudo detection is not context-window based", () => {
+test("profile rows are excluded by alias_of, not by an id-shape guess", () => {
+	// Regression: profile rows like opus-5(400k) always carry alias_of, so
+	// isAlias() alone must exclude them. A parenthesis-shape regex was redundant
+	// and would also have dropped legitimate ids such as qwen(instruct).
+	const profile = row("opus-5(400k)");
+	assert.equal(profile.alias_of, "claude-opus-5", "fixture must mirror prod: profile rows have alias_of");
+	assert.ok(profile.pricing, "fixture profile row is fully populated like prod");
+	assert.equal(isAlias(profile), true, "alias_of is the exclusion signal");
+	assert.equal(isPseudoRow(profile), false, "profile rows are NOT pseudo rows");
+
+	const { byId } = mapped();
+	assert.equal(byId.has("opus-5(400k)"), false, "profile alias must not reach pi");
+
+	// A parenthesised id that is NOT an alias must survive.
+	const kept = mapCatalog([
+		{ id: "qwen3-72b(instruct)", pricing: { input: 1 }, supported_parameters: ["messages"] },
+	]);
+	assert.deepEqual(kept.map((m) => m.id), ["qwen3-72b(instruct)"], "non-alias parens must be kept");
+});
+
+test("alias/pseudo detection is not context-window based", () => {
 	assert.equal(isAlias(row("claude-opus-4.6")), true, "alias row → isAlias true");
 	assert.equal(isPseudoRow(row("anthropic")), true, "provider-group row → isPseudoRow true");
-	assert.equal(isProfileAlias(row("opus-5(400k)")), true, "profile alias → isProfileAlias true");
 
 	// The legacy ctx:0 row must NOT be treated as pseudo, proving detection is
 	// not ctx-based. It has pricing so it is a real model.
@@ -67,6 +89,18 @@ test("alias/profile/pseudo detection is not context-window based", () => {
 	const { byId } = mapped();
 	assert.ok(byId.has("legacy-model"), "legacy ctx:0 row must be INCLUDED");
 });
+
+test("mapCatalog skips malformed rows", () => {
+	const out = mapCatalog([
+		null,
+		{},
+		{ id: "" },
+		{ id: "ok", pricing: { input: 1 }, supported_parameters: ["messages"] },
+	]);
+	assert.deepEqual(out.map((m) => m.id), ["ok"]);
+});
+
+// ── field mapping ────────────────────────────────────────────────────────────
 
 test("legacy ctx:0 / max_output_tokens:0 falls back to defaults", () => {
 	const { byId } = mapped();
@@ -85,7 +119,6 @@ test("vision → input includes image; non-vision → text only", () => {
 test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 	const { byId } = mapped();
 
-	// Full set of price fields present.
 	assert.deepEqual(byId.get("gpt-5.5").cost, {
 		input: 1.25,
 		output: 10,
@@ -93,7 +126,7 @@ test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 		cacheWrite: 1.5,
 	});
 
-	// chat-basic: cache_read/cache_write mapped to cacheRead/cacheWrite.
+	// cache_read/cache_write mapped to cacheRead/cacheWrite.
 	assert.deepEqual(byId.get("chat-basic").cost, {
 		input: 0.3,
 		output: 0.9,
@@ -101,7 +134,7 @@ test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 		cacheWrite: 0.4,
 	});
 
-	// kimi-for-coding: no cache fields → default to 0.
+	// no cache fields → default to 0.
 	assert.deepEqual(byId.get("kimi-for-coding").cost, {
 		input: 0.6,
 		output: 2.5,
@@ -109,7 +142,7 @@ test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 		cacheWrite: 0,
 	});
 
-	// gpt-5.3-codex: only cache_read present → cacheWrite defaults to 0.
+	// only cache_read present → cacheWrite defaults to 0.
 	assert.deepEqual(byId.get("gpt-5.3-codex").cost, {
 		input: 2,
 		output: 8,
@@ -118,31 +151,14 @@ test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 	});
 });
 
-test("per-model overrides and GPT responses defaults are applied", () => {
-	const { byId } = mapped();
-	assert.equal(byId.get("opus-5").name, "Claude Opus 5", "Opus 5 short alias");
-	assert.equal(byId.has("claude-opus-5"), false, "canonical Opus 5 row is renamed to opus-5");
-	assert.equal(byId.get("gpt-5.3-codex").api, "openai-responses", "api override");
-	assert.equal(byId.get("gpt-5.5").api, "openai-responses", "GPT-5.x defaults to Responses");
-	assert.equal(byId.get("kimi-for-coding").name, "Kimi K2.6 Coding", "name override");
-});
-
-test("apiFromCatalog honors explicit proxy hints before transitional GPT fallback", () => {
-	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol", recommended_api: "openai-responses" }), "openai-responses");
-	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol", api_format: "openai-completions" }), undefined);
-	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol" }), "openai-responses");
-	assert.equal(apiFromCatalog({ id: "kimi-k3" }), undefined);
-});
-
-test("deriveThinking returns undefined for non-reasoning and for reasoning_effort models", () => {
-	// Non-reasoning model → undefined.
-	assert.equal(deriveThinking(row("chat-basic")), undefined, "non-reasoning → undefined");
-	// Reasoning model that lists reasoning_effort → undefined (pi default ladder).
-	assert.equal(deriveThinking(row("gpt-5.5")), undefined, "reasoning_effort → undefined");
-	assert.equal(deriveThinking(row("gpt-5.3-codex")), undefined, "reasoning_effort → undefined");
-	// mapped entries therefore carry no thinkingLevelMap
-	const { byId } = mapped();
-	assert.equal("thinkingLevelMap" in byId.get("gpt-5.5"), false);
+test("effective_pricing (discounted) wins over list pricing", () => {
+	const m = toPiModel({
+		id: "x",
+		pricing: { input: 10, output: 20 },
+		effective_pricing: { input: 6, output: 12 },
+	});
+	assert.equal(m.cost.input, 6, "discounted price must win");
+	assert.equal(m.cost.output, 12);
 });
 
 test("toPiModel maps a single row with correct name fallback and reasoning flag", () => {
@@ -151,15 +167,80 @@ test("toPiModel maps a single row with correct name fallback and reasoning flag"
 	assert.equal(m.name, "Chat Basic");
 	assert.equal(m.reasoning, false);
 	// display_name absent → name falls back to id
-	const legacyNoName = toPiModel({ id: "x", pricing: { input: 1 } });
-	assert.equal(legacyNoName.name, "x");
+	assert.equal(toPiModel({ id: "x", pricing: { input: 1 } }).name, "x");
 });
 
-test("_OVERRIDES contains the two documented keys", () => {
-	assert.deepEqual(
-		Object.keys(_OVERRIDES).sort(),
-		["claude-opus-5", "gpt-5.3-codex", "kimi-for-coding"],
+test("mapper emits no thinkingLevelMap (pi uses its default ladder)", () => {
+	const { list } = mapped();
+	for (const m of list) {
+		assert.equal("thinkingLevelMap" in m, false, `${m.id} must not carry an invented ladder`);
+	}
+});
+
+// ── API surface selection ────────────────────────────────────────────────────
+
+test("apiFromCatalog honors explicit proxy hints", () => {
+	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol", recommended_api: "openai-responses" }), "openai-responses");
+	assert.equal(apiFromCatalog({ id: "m", api_format: "openai-codex-responses" }), "openai-responses");
+	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol", api_format: "openai-completions" }), undefined);
+	assert.equal(apiFromCatalog({ id: "m", recommended_api: "chat-completions" }), undefined);
+	assert.equal(apiFromCatalog({ id: "kimi-k3" }), undefined, "no hint → provider default");
+});
+
+test("recommended_api wins over api_format", () => {
+	assert.equal(
+		apiFromCatalog({ id: "m", recommended_api: "openai-responses", api_format: "openai-completions" }),
+		"openai-responses",
 	);
-	assert.equal(_OVERRIDES["gpt-5.3-codex"].api, "openai-responses");
-	assert.equal(_OVERRIDES["kimi-for-coding"].name, "Kimi K2.6 Coding");
+});
+
+test("unhinted models use the provider default, including gpt-5 ids", () => {
+	// The proxy now ships recommended_api for every GPT-5.x row, so the plugin
+	// must NOT carry a hardcoded model-name policy of its own.
+	assert.equal(apiFromCatalog({ id: "gpt-5.5" }), undefined, "no client-side model-name policy");
+	assert.equal(apiFromCatalog({ id: "gpt-5" }), undefined);
+});
+
+// ── overrides ────────────────────────────────────────────────────────────────
+
+test("override tables are split by intent and stay minimal", () => {
+	// SRP: identity, API surface, and cosmetics are three different decisions.
+	assert.deepEqual(Object.keys(ID_OVERRIDES), ["claude-opus-5"]);
+	assert.deepEqual(ID_OVERRIDES, { "claude-opus-5": "opus-5" });
+	assert.deepEqual(DISPLAY_NAME_OVERRIDES, {
+		"claude-opus-5": "Claude Opus 5",
+		"kimi-for-coding": "Kimi K2.6 Coding",
+	});
+	assert.deepEqual(API_OVERRIDES, {}, "server hints replaced every API override");
+});
+
+test("overrides are applied to the mapped entry", () => {
+	const { byId } = mapped();
+	assert.equal(byId.has("claude-opus-5"), false, "canonical id is renamed");
+	assert.equal(byId.get("opus-5").name, "Claude Opus 5", "renamed row keeps a clean display name");
+	assert.equal(byId.get("kimi-for-coding").name, "Kimi K2.6 Coding", "display-name override");
+	// The renamed row keeps its real capabilities.
+	assert.equal(byId.get("opus-5").contextWindow, 1000000);
+	assert.equal(byId.get("opus-5").reasoning, true);
+});
+
+test("server hints drive the API surface end to end", () => {
+	const [m] = mapCatalog([
+		{
+			id: "some-future-model",
+			recommended_api: "openai-responses",
+			pricing: { input: 1 },
+			supported_parameters: ["messages"],
+		},
+	]);
+	assert.equal(m.api, "openai-responses");
+});
+
+// ── catalog update semantics ─────────────────────────────────────────────────
+
+test("mapCatalog is a pure replace, so upstream removals disappear", () => {
+	const real = (id) => ({ id, pricing: { input: 1 }, supported_parameters: ["messages"] });
+	assert.deepEqual(mapCatalog([real("a"), real("b")]).map((m) => m.id), ["a", "b"]);
+	assert.deepEqual(mapCatalog([real("a")]).map((m) => m.id), ["a"], "removed model must not linger");
+	assert.deepEqual(mapCatalog([]).map((m) => m.id), [], "empty catalog maps to empty list");
 });

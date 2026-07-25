@@ -38,9 +38,9 @@ export interface ProxyModel {
 }
 
 // ── pi ProviderModelConfig (subset we emit) ─────────────────────────────────
-export type ThinkingLevelMap = Partial<
-	Record<"off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max", string | null>
->;
+// We deliberately emit no thinkingLevelMap: pi's default off..high ladder is
+// correct for every catalog model, and inventing levels the upstream does not
+// advertise would silently send unsupported effort values.
 
 export interface PiModel {
 	id: string;
@@ -52,35 +52,47 @@ export interface PiModel {
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	/** Per-model API override (e.g. openai-responses). */
 	api?: string;
-	thinkingLevelMap?: ThinkingLevelMap;
 }
+
+// ── overrides ───────────────────────────────────────────────────────────────
+//
+// Split by INTENT (SRP): renaming a model, choosing its API surface, and
+// relabelling it are three unrelated decisions with different risk. Keep each
+// table one-purpose so a cosmetic tweak can never silently change identity or
+// routing. Every table is expected to shrink as the proxy exposes more metadata.
 
 /**
- * Per-model overrides applied on top of the mapped entry.
- * TODO: replace this hand-maintained table once the proxy exposes an
- * `api_format` field per model on `/v1/models`.
+ * Canonical proxy id → shorter Pi id. Identity change, so it is the riskiest
+ * override: the renamed id MUST still resolve upstream (airpx keeps `opus-5` as
+ * an alias of `claude-opus-5`).
  */
-export const _OVERRIDES: Record<string, Partial<PiModel>> = {
-	"claude-opus-5": { id: "opus-5", name: "Claude Opus 5" },
-	"gpt-5.3-codex": { api: "openai-responses" },
-	"kimi-for-coding": { name: "Kimi K2.6 Coding" },
+export const ID_OVERRIDES: Record<string, string> = {
+	"claude-opus-5": "opus-5",
 };
 
-/** Profile aliases like opus-5(400k) are convenient in raw proxy catalogs but
- * clutter Pi's model picker. Keep the plugin catalog canonical and small. */
-export function isProfileAlias(row: ProxyModel): boolean {
-	return /\([^)]*\)/.test(row.id);
-}
+/** Cosmetic labels for rows whose upstream display_name is raw or missing. */
+export const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
+	"claude-opus-5": "Claude Opus 5",
+	"kimi-for-coding": "Kimi K2.6 Coding",
+};
 
-/** Map proxy catalog hints to Pi API names. */
+/**
+ * Last-resort API pinning for models the proxy does not yet describe.
+ * Empty on purpose: `/v1/models` now ships `recommended_api`, so client-side
+ * model-name policy would just be a second source of truth.
+ */
+export const API_OVERRIDES: Record<string, string> = {};
+
+/**
+ * Map proxy catalog hints to Pi API names.
+ *
+ * Hint-driven only — the proxy owns this policy, because it knows which upstream
+ * surface preserves signed/encrypted reasoning. `undefined` means "use the
+ * provider default" (openai-completions).
+ */
 export function apiFromCatalog(model: ProxyModel): string | undefined {
-	const hinted = model.recommended_api || model.api_format;
+	const hinted = model.recommended_api || model.api_format || API_OVERRIDES[model.id];
 	if (hinted === "openai-responses" || hinted === "openai-codex-responses") return "openai-responses";
-	if (hinted === "openai-completions" || hinted === "chat-completions" || hinted === "openai") return undefined;
-	// Transitional fallback until airpx exposes recommended_api for GPT 5.x:
-	// GPT reasoning models render full Responses reasoning modules only on the
-	// Responses surface; Chat Completions flattens them to reasoning_content.
-	if (/^gpt-5(?:[.-]|$)/.test(model.id)) return "openai-responses";
 	return undefined;
 }
 
@@ -137,20 +149,6 @@ export function isPseudoRow(row: ProxyModel): boolean {
 	return !hasPricing && !hasParams;
 }
 
-/**
- * Derive a thinkingLevelMap for a model, or undefined to let pi use its
- * default off..high ladder. Kept minimal and pure — we do not invent
- * xhigh/max levels unless the catalog data indicates them.
- */
-export function deriveThinking(model: ProxyModel): ThinkingLevelMap | undefined {
-	if (model.reasoning !== true) return undefined; // non-reasoning: no map
-	const params = model.supported_parameters ?? [];
-	if (params.includes("reasoning_effort")) return undefined; // pi default off..high
-	// Reasoning model without an explicit effort parameter: still let pi use its
-	// default ladder for now (no invented levels).
-	return undefined;
-}
-
 /** Map one proxy model row → pi model config (pure; no override applied). */
 export function toPiModel(m: ProxyModel): PiModel {
 	const price = m.effective_pricing || m.pricing || {};
@@ -169,27 +167,31 @@ export function toPiModel(m: ProxyModel): PiModel {
 			cacheWrite: price.cache_write ?? 0,
 		},
 	};
-	const tl = deriveThinking(m);
-	if (tl) model.thinkingLevelMap = tl;
 	const api = apiFromCatalog(m);
 	if (api) model.api = api;
 	return model;
 }
 
 /**
- * Map a full catalog: skip alias rows, skip pseudo provider-group rows, map the
- * rest, then apply per-model overrides on top.
+ * Map a full catalog: skip alias rows (this also covers profile rows such as
+ * `opus-5(400k)`, which always carry `alias_of`), skip pseudo provider-group
+ * rows, map the rest, then apply overrides.
+ *
+ * Pure and stateless: the result is exactly the input catalog, so a model
+ * removed upstream disappears instead of lingering.
  */
 export function mapCatalog(rows: ProxyModel[]): PiModel[] {
 	const out: PiModel[] = [];
 	for (const row of rows) {
 		if (!row || typeof row.id !== "string" || row.id.length === 0) continue;
 		if (isAlias(row)) continue;
-		if (isProfileAlias(row)) continue;
 		if (isPseudoRow(row)) continue;
 		const mapped = toPiModel(row);
-		const override = _OVERRIDES[row.id];
-		out.push(override ? { ...mapped, ...override } : mapped);
+		const name = DISPLAY_NAME_OVERRIDES[row.id];
+		if (name) mapped.name = name;
+		const id = ID_OVERRIDES[row.id];
+		if (id) mapped.id = id;
+		out.push(mapped);
 	}
 	return out;
 }
