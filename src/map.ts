@@ -61,9 +61,16 @@ export interface PiModel {
  * `api_format` field per model on `/v1/models`.
  */
 export const _OVERRIDES: Record<string, Partial<PiModel>> = {
+	"claude-opus-5": { id: "opus-5", name: "Claude Opus 5" },
 	"gpt-5.3-codex": { api: "openai-responses" },
 	"kimi-for-coding": { name: "Kimi K2.6 Coding" },
 };
+
+/** Profile aliases like opus-5(400k) are convenient in raw proxy catalogs but
+ * clutter Pi's model picker. Keep the plugin catalog canonical and small. */
+export function isProfileAlias(row: ProxyModel): boolean {
+	return /\([^)]*\)/.test(row.id);
+}
 
 /** Map proxy catalog hints to Pi API names. */
 export function apiFromCatalog(model: ProxyModel): string | undefined {
@@ -178,6 +185,7 @@ export function mapCatalog(rows: ProxyModel[]): PiModel[] {
 	for (const row of rows) {
 		if (!row || typeof row.id !== "string" || row.id.length === 0) continue;
 		if (isAlias(row)) continue;
+		if (isProfileAlias(row)) continue;
 		if (isPseudoRow(row)) continue;
 		const mapped = toPiModel(row);
 		const override = _OVERRIDES[row.id];

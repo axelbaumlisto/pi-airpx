@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Dynamic import so --experimental-strip-types can strip the .ts on load.
-const { toPiModel, deriveThinking, apiFromCatalog, _OVERRIDES, isAlias, isPseudoRow, mapCatalog } =
+const { toPiModel, deriveThinking, apiFromCatalog, _OVERRIDES, isAlias, isProfileAlias, isPseudoRow, mapCatalog } =
 	await import("../src/map.ts");
 
 const fixture = JSON.parse(
@@ -47,15 +47,17 @@ test("mapCatalog excludes alias and pseudo rows but keeps real models", () => {
 	const { byId } = mapped();
 	assert.equal(byId.has("claude-opus-4.6"), false, "alias row must be excluded");
 	assert.equal(byId.has("anthropic"), false, "pseudo provider-group row must be excluded");
+	assert.equal(byId.has("opus-5(400k)"), false, "profile aliases must be excluded");
 	// Real models present:
-	for (const id of ["gpt-5.5", "kimi-for-coding", "gpt-5.3-codex", "chat-basic", "airpx-embed-free"]) {
+	for (const id of ["opus-5", "gpt-5.5", "kimi-for-coding", "gpt-5.3-codex", "chat-basic", "airpx-embed-free"]) {
 		assert.ok(byId.has(id), `expected real model ${id} to be mapped`);
 	}
 });
 
-test("alias/pseudo detection is not context-window based", () => {
+test("alias/profile/pseudo detection is not context-window based", () => {
 	assert.equal(isAlias(row("claude-opus-4.6")), true, "alias row → isAlias true");
 	assert.equal(isPseudoRow(row("anthropic")), true, "provider-group row → isPseudoRow true");
+	assert.equal(isProfileAlias(row("opus-5(400k)")), true, "profile alias → isProfileAlias true");
 
 	// The legacy ctx:0 row must NOT be treated as pseudo, proving detection is
 	// not ctx-based. It has pricing so it is a real model.
@@ -118,6 +120,8 @@ test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 
 test("per-model overrides and GPT responses defaults are applied", () => {
 	const { byId } = mapped();
+	assert.equal(byId.get("opus-5").name, "Claude Opus 5", "Opus 5 short alias");
+	assert.equal(byId.has("claude-opus-5"), false, "canonical Opus 5 row is renamed to opus-5");
 	assert.equal(byId.get("gpt-5.3-codex").api, "openai-responses", "api override");
 	assert.equal(byId.get("gpt-5.5").api, "openai-responses", "GPT-5.x defaults to Responses");
 	assert.equal(byId.get("kimi-for-coding").name, "Kimi K2.6 Coding", "name override");
@@ -154,7 +158,7 @@ test("toPiModel maps a single row with correct name fallback and reasoning flag"
 test("_OVERRIDES contains the two documented keys", () => {
 	assert.deepEqual(
 		Object.keys(_OVERRIDES).sort(),
-		["gpt-5.3-codex", "kimi-for-coding"],
+		["claude-opus-5", "gpt-5.3-codex", "kimi-for-coding"],
 	);
 	assert.equal(_OVERRIDES["gpt-5.3-codex"].api, "openai-responses");
 	assert.equal(_OVERRIDES["kimi-for-coding"].name, "Kimi K2.6 Coding");
