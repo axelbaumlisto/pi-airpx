@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Dynamic import so --experimental-strip-types can strip the .ts on load.
-const { toPiModel, deriveThinking, _OVERRIDES, isAlias, isPseudoRow, mapCatalog } =
+const { toPiModel, deriveThinking, apiFromCatalog, _OVERRIDES, isAlias, isPseudoRow, mapCatalog } =
 	await import("../src/map.ts");
 
 const fixture = JSON.parse(
@@ -116,10 +116,18 @@ test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 	});
 });
 
-test("per-model overrides are applied (api + name)", () => {
+test("per-model overrides and GPT responses defaults are applied", () => {
 	const { byId } = mapped();
 	assert.equal(byId.get("gpt-5.3-codex").api, "openai-responses", "api override");
+	assert.equal(byId.get("gpt-5.5").api, "openai-responses", "GPT-5.x defaults to Responses");
 	assert.equal(byId.get("kimi-for-coding").name, "Kimi K2.6 Coding", "name override");
+});
+
+test("apiFromCatalog honors explicit proxy hints before transitional GPT fallback", () => {
+	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol", recommended_api: "openai-responses" }), "openai-responses");
+	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol", api_format: "openai-completions" }), undefined);
+	assert.equal(apiFromCatalog({ id: "gpt-5.6-sol" }), "openai-responses");
+	assert.equal(apiFromCatalog({ id: "kimi-k3" }), undefined);
 });
 
 test("deriveThinking returns undefined for non-reasoning and for reasoning_effort models", () => {

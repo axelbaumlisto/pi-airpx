@@ -26,6 +26,10 @@ export interface ProxyModel {
 	context_window?: number;
 	max_output_tokens?: number;
 	supported_parameters?: string[];
+	/** Preferred Pi API surface exposed by the proxy, e.g. openai-responses. */
+	recommended_api?: string;
+	/** Back-compat/source field; mapped through apiFromCatalog(). */
+	api_format?: string;
 	is_free?: boolean;
 	/** Present ONLY on alias rows — those are never loaded. */
 	alias_of?: string;
@@ -60,6 +64,18 @@ export const _OVERRIDES: Record<string, Partial<PiModel>> = {
 	"gpt-5.3-codex": { api: "openai-responses" },
 	"kimi-for-coding": { name: "Kimi K2.6 Coding" },
 };
+
+/** Map proxy catalog hints to Pi API names. */
+export function apiFromCatalog(model: ProxyModel): string | undefined {
+	const hinted = model.recommended_api || model.api_format;
+	if (hinted === "openai-responses" || hinted === "openai-codex-responses") return "openai-responses";
+	if (hinted === "openai-completions" || hinted === "chat-completions" || hinted === "openai") return undefined;
+	// Transitional fallback until airpx exposes recommended_api for GPT 5.x:
+	// GPT reasoning models render full Responses reasoning modules only on the
+	// Responses surface; Chat Completions flattens them to reasoning_content.
+	if (/^gpt-5(?:[.-]|$)/.test(model.id)) return "openai-responses";
+	return undefined;
+}
 
 /**
  * Provider-group pseudo ids that the proxy sometimes lists (they represent a
@@ -148,6 +164,8 @@ export function toPiModel(m: ProxyModel): PiModel {
 	};
 	const tl = deriveThinking(m);
 	if (tl) model.thinkingLevelMap = tl;
+	const api = apiFromCatalog(m);
+	if (api) model.api = api;
 	return model;
 }
 

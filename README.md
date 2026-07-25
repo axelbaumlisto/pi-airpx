@@ -96,9 +96,10 @@ client pointed at `https://airpx.cc/v1`.
 | `…​.cache_read` | `cost.cacheRead` (0 if absent) |
 | `…​.cache_write` | `cost.cacheWrite` (0 if absent) |
 
-A small hand-maintained `_OVERRIDES` table adds per-model tweaks (currently
-`gpt-5.3-codex` → `api: "openai-responses"` and `kimi-for-coding` →
-`name: "Kimi K2.6 Coding"`).
+A small hand-maintained `_OVERRIDES` table plus `apiFromCatalog()` add per-model
+tweaks. GPT-5.x rows default to `api: "openai-responses"` so Pi renders native
+Responses reasoning modules; explicit proxy fields `recommended_api`/`api_format`
+win once airpx exposes them. `kimi-for-coding` is renamed to `Kimi K2.6 Coding`.
 
 **Notes:**
 
@@ -128,6 +129,6 @@ flow, failure model, extension points) see [docs/ARCHITECTURE.md](docs/ARCHITECT
 ## TODO / open
 
 - Map `thinkingLevelMap` from `supported_parameters` (xhigh/max) per model.
-- Replace the `_OVERRIDES` table once the proxy exposes `api_format` per model.
+- Replace the transitional GPT-5.x fallback in `apiFromCatalog()` once the proxy exposes `recommended_api`/`api_format` per model.
 - Decide `openai-completions` vs `anthropic-messages` per model family
   (currently all via `openai-completions`; the proxy normalizes).
