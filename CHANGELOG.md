@@ -1,0 +1,82 @@
+# Changelog
+
+## 0.4.0
+
+### ⚠️ BREAKING — the model id `opus-5` is now `claude-opus-5`
+
+The plugin no longer renames catalog ids. If your `~/.pi/agent/settings.json`
+pins `airpx/opus-5` in `defaultModel` or `enabledModels`, pi will warn
+`No models match pattern "airpx/opus-5"` until you change it to
+`airpx/claude-opus-5`.
+
+Nothing is lost: `opus-5` still exists upstream as an alias and stays callable
+by any client that addresses it directly — it is simply no longer the name pi
+displays, because the airpx catalog and landing page call the model
+`claude-opus-5`.
+
+### Removed: client-side copies of server-owned data
+
+Every table below duplicated something the proxy already ships, and one had
+already drifted into a user-visible bug (pi listed `opus-5` while the airpx
+landing page listed `claude-opus-5` — the same model under two names).
+
+- **`ID_OVERRIDES`** — duplicated an alias the server ships (`opus-5` →
+  `claude-opus-5`, alongside `opus-5.0`, `opus-5(400k)`, `or/opus-5`). The
+  plugin dropped the upstream alias row, then re-created that exact name by
+  renaming the canonical row.
+- **`DISPLAY_NAME_OVERRIDES`** — `claude-opus-5` repeated the upstream
+  `display_name` verbatim; `kimi-for-coding` is not in the public catalog at
+  all (dead entry). No public row ships without a `display_name`.
+- **`_PROVIDER_GROUPS`** — a 26-name copy of the server's provider registry,
+  stale *and* incomplete: 7 names no longer existed upstream, while 3 live
+  groups (`github_copilot`, `perplexity`, `xiaomi_mimo`) were missing and
+  leaked into `/model` as "models". Its documented "no pricing AND no
+  `supported_parameters`" fallback was inert — group rows ship 6
+  `supported_parameters`, so it matched 0 of 19 groups.
+- **`PROVIDER = "airpx"`** declared in two files. The id doubles as the
+  `auth.json` key, so a drift would make `/login` write a credential
+  `resolveKey()` cannot find.
+- **`model: "claude-opus-4-8"`** hardcoded in the `/login` validation probe — a
+  catalog id that rots silently when that model is retired. It was never
+  needed: the proxy authenticates before reading the body and treats `model` as
+  optional.
+
+### Changed: `is_primary` decides which rows load
+
+"Show each model once" is server policy, so the proxy now ships `is_primary`
+(exactly one row per underlying model) and `isAlias()` honours it.
+
+The old rule — drop every row carrying `alias_of` — diverged from the airpx
+landing page's own copy on an **orphan alias**: an alias whose canonical row is
+filtered out of the response by the public set or a per-key allowlist. The site
+showed such a model while pi silently lost it. Latent today (no orphan aliases
+in the public list), fixed before it could bite.
+
+Falls back to the previous `alias_of` rule when the field is absent, so an older
+proxy keeps working.
+
+### Verification
+
+- `isPseudoRow` is now derived from row metadata instead of a name list:
+  matched 22/22 group rows with 0 false positives across 219 real models on the
+  live catalog. Covers the anonymous path, where the proxy redacts
+  `providers`/`owned_by` and only 3 of the 5 signals are present.
+- `mapCatalog` over the live anonymous `/v1/models` selects a byte-identical set
+  to the ids rendered on the airpx.cc landing page (26/26, verified via
+  Playwright DOM), and `pi --list-models` agrees.
+- Parity re-checked against a synthetic orphan alias: pi and the landing page
+  now select the same rows and both keep it.
+- 39/39 unit tests, `tsc` clean.
+
+## 0.2.1
+
+Keep the last-good catalog when upstream returns zero models.
+
+## 0.2.0
+
+`opus-5` alias, no profile aliases, `recommended_api` support.
+
+## 0.1.3
+
+Use the Responses API for GPT catalog models; let the airpx proxy handle the
+`developer` role; first-run onboarding hint; real `/login` key validation.

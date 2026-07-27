@@ -29,7 +29,8 @@
     "extensions",
     "src",
     "docs",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "pi": {
     "extensions": [
