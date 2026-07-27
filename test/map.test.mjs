@@ -281,3 +281,37 @@ test("anonymous rows (providers/owned_by redacted) still classify correctly", ()
 	assert.equal(isPseudoRow(anonModel), false, "redacted real model is still a model");
 	assert.deepEqual(mapCatalog([anonGroup, anonModel]).map((m) => m.id), ["grok-4.5"]);
 });
+
+// ── is_primary: the proxy owns "show each model once" ────────────────────────
+
+test("is_primary from the server decides which row loads", () => {
+	const rows = [
+		{ id: "claude-opus-5", is_primary: true, display_name: "Claude Opus 5", context_window: 1000, pricing: { input: 1 } },
+		{ id: "opus-5", alias_of: "claude-opus-5", is_primary: false, display_name: "Claude Opus 5", context_window: 1000, pricing: { input: 1 } },
+	];
+	assert.deepEqual(mapCatalog(rows).map((m) => m.id), ["claude-opus-5"]);
+});
+
+test("an ORPHAN alias still loads when the server elects it primary", () => {
+	// Regression: the canonical row is filtered out of the response by the public
+	// set / per-key allowlist. Dropping every alias_of row lost the model here,
+	// while the airpx landing page still showed it. Trust the server's election.
+	const rows = [
+		{ id: "xai/grok-9", alias_of: "grok-9", is_primary: true, display_name: "Grok 9", context_window: 1000, pricing: { input: 1 } },
+		{ id: "or/grok-9", alias_of: "grok-9", is_primary: false, display_name: "Grok 9", context_window: 1000, pricing: { input: 1 } },
+	];
+	assert.equal(isAlias(rows[0]), false, "primary orphan alias is loadable");
+	assert.equal(isAlias(rows[1]), true, "non-primary sibling is not");
+	assert.deepEqual(mapCatalog(rows).map((m) => m.id), ["xai/grok-9"]);
+});
+
+test("without is_primary the legacy alias_of rule still applies", () => {
+	// Backend-version skew: an older proxy sends no flag at all.
+	assert.equal(isAlias({ id: "opus-5", alias_of: "claude-opus-5" }), true);
+	assert.equal(isAlias({ id: "claude-opus-5" }), false);
+	const rows = [
+		{ id: "claude-opus-5", display_name: "Claude Opus 5", context_window: 1000, pricing: { input: 1 } },
+		{ id: "opus-5", alias_of: "claude-opus-5", display_name: "Claude Opus 5", context_window: 1000, pricing: { input: 1 } },
+	];
+	assert.deepEqual(mapCatalog(rows).map((m) => m.id), ["claude-opus-5"]);
+});

@@ -46,13 +46,16 @@ import type {
 import {
 	type CatalogDeps,
 	KeyRejectedError,
+	PROVIDER,
 	parseCachedModels,
 	resolveCatalog,
 	resolveKey as resolveKeyPolicy,
 } from "../src/catalog.ts";
 import { type PiModel, type ProxyModel, mapCatalog } from "../src/map.ts";
 
-const PROVIDER = "airpx";
+// PROVIDER is imported from src/catalog.ts: the provider id doubles as the
+// auth.json key, so the registration below and the credential lookup there must
+// never drift apart.
 const DEFAULT_BASE_URL = "https://airpx.cc/v1";
 const FETCH_TIMEOUT_MS = 15_000;
 const CACHE_PATH = join(homedir(), ".pi", "agent", "airpx-catalog.json");
@@ -145,16 +148,21 @@ async function validateKey(k: string): Promise<void> {
 		// so it does NOT validate the key. Use POST /v1/messages/count_tokens —
 		// it requires a valid sk-proxy key (401 on bad key) and is FREE (token
 		// counting, no upstream inference / no spend).
+		//
+		// The body carries NO `model`: the proxy authenticates before it looks at
+		// the body and treats `model` as optional (unknown/absent → local token
+		// estimate, still 200), so naming a model here would be a 4th hardcoded
+		// copy of a catalog id that silently rots when that model is retired —
+		// exactly the drift this plugin no longer tolerates. Verified live: with a
+		// valid key `{}`, a bogus model, and no model all return 200, while a bad
+		// key returns 401 in every case.
 		res = await fetch(`${baseUrl()}/messages/count_tokens`, {
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${k}`,
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({
-				model: "claude-opus-4-8",
-				messages: [{ role: "user", content: "hi" }],
-			}),
+			body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
 			signal: controller.signal,
 		});
 	} catch (err) {

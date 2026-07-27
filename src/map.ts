@@ -35,8 +35,14 @@ export interface ProxyModel {
 	/** Back-compat/source field; mapped through apiFromCatalog(). */
 	api_format?: string;
 	is_free?: boolean;
-	/** Present ONLY on alias rows — those are never loaded. */
+	/** Present ONLY on alias rows. */
 	alias_of?: string;
+	/**
+	 * Server-tagged: exactly one row per underlying model carries true. This is
+	 * the proxy's own "show each model once" decision — see isAlias() for why we
+	 * must not re-derive it. Optional for backend-version skew.
+	 */
+	is_primary?: boolean;
 	pricing?: ProxyPricing;
 	effective_pricing?: ProxyPricing;
 }
@@ -96,8 +102,22 @@ export function apiFromCatalog(model: ProxyModel): string | undefined {
 	return undefined;
 }
 
-/** True when the row is an alias (never loaded — only canonical ids). */
+/**
+ * True when the row must NOT be loaded because another row already represents
+ * the same model.
+ *
+ * The proxy owns this decision and ships it as `is_primary` (exactly one row per
+ * model). We honour that flag rather than re-deriving the rule, because the
+ * derived version drifted from the airpx landing page's copy: dropping every
+ * row with `alias_of` loses an ORPHAN alias — an alias whose canonical row is
+ * filtered out of the response by the public set / per-key allowlist. The site
+ * showed such a model while pi silently lost it.
+ *
+ * Fallback when the field is absent (older proxy): keep the previous behaviour
+ * and treat any `alias_of` row as a duplicate.
+ */
 export function isAlias(row: ProxyModel): boolean {
+	if (typeof row.is_primary === "boolean") return !row.is_primary;
 	return typeof row.alias_of === "string" && row.alias_of.length > 0;
 }
 

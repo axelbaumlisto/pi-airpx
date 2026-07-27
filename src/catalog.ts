@@ -96,7 +96,13 @@ export function parseCachedModels(raw: string): PiModel[] {
 	}
 }
 
-const PROVIDER = "airpx";
+/**
+ * The pi provider id, which is ALSO the key under which credentials are stored
+ * in ~/.pi/agent/auth.json. Single source of truth: `registerProvider(PROVIDER)`
+ * in extensions/index.ts and the auth-file lookup below must agree, or a
+ * successful `/login` would write a credential that resolveKey() cannot find.
+ */
+export const PROVIDER = "airpx";
 
 /**
  * Resolve the credential: stored auth entry first (api_key `key` or oauth
