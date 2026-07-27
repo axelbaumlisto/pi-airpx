@@ -17,10 +17,15 @@ GLM, Qwen, Grok, …) with pooled keys, fallback routing, and unified pricing.
 This plugin makes those models appear natively in pi's `/model` picker.
 
 By default the plugin loads the proxy's **main list**: the anonymous
-`GET https://airpx.cc/v1/models` response (`proxy_public_models`, the ~33
+`GET https://airpx.cc/v1/models` response (`proxy_public_models`, the ~25
 super-current canonical models), with pricing and any global discount already
 applied. It skips alias rows and provider-group pseudo rows, and it does **not**
 load free/service models beyond what the main list already exposes.
+
+Model **ids and names are the proxy's, verbatim** — the plugin keeps no rename or
+relabel tables, so pi's picker shows exactly what the airpx landing page lists.
+If a model is missing from pi, it is missing from `proxy_public_models`; publish
+it on the server rather than patching the client.
 
 > The list is fetched **anonymously** (no `Authorization` header) on purpose: a
 > key's role is derived from its owner's user role, so a normal user key may

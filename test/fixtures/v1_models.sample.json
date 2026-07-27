@@ -58,7 +58,24 @@
       "alias_of": "claude-opus-4-6"
     },
     {
-      "id": "anthropic"
+      "id": "anthropic",
+      "owned_by": "",
+      "context_window": 0,
+      "max_output_tokens": 0,
+      "reasoning": false,
+      "supports_vision": false,
+      "supports_tools": true,
+      "supported_parameters": ["messages", "temperature", "top_p", "stream", "tools", "tool_choice"]
+    },
+    {
+      "id": "github_copilot",
+      "owned_by": "",
+      "context_window": 0,
+      "max_output_tokens": 0,
+      "reasoning": false,
+      "supports_vision": false,
+      "supports_tools": true,
+      "supported_parameters": ["messages", "temperature", "top_p", "stream", "tools", "tool_choice"]
     },
     {
       "id": "legacy-model",

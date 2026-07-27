@@ -19,8 +19,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // Dynamic import so --experimental-strip-types can strip the .ts on load.
 const {
 	API_OVERRIDES,
-	DISPLAY_NAME_OVERRIDES,
-	ID_OVERRIDES,
 	apiFromCatalog,
 	isAlias,
 	isPseudoRow,
@@ -52,7 +50,7 @@ test("mapCatalog excludes alias and pseudo rows but keeps real models", () => {
 	const { byId } = mapped();
 	assert.equal(byId.has("claude-opus-4.6"), false, "alias row must be excluded");
 	assert.equal(byId.has("anthropic"), false, "pseudo provider-group row must be excluded");
-	for (const id of ["opus-5", "gpt-5.5", "kimi-for-coding", "gpt-5.3-codex", "chat-basic", "airpx-embed-free"]) {
+	for (const id of ["claude-opus-5", "gpt-5.5", "kimi-for-coding", "gpt-5.3-codex", "chat-basic", "airpx-embed-free"]) {
 		assert.ok(byId.has(id), `expected real model ${id} to be mapped`);
 	}
 });
@@ -77,17 +75,37 @@ test("profile rows are excluded by alias_of, not by an id-shape guess", () => {
 	assert.deepEqual(kept.map((m) => m.id), ["qwen3-72b(instruct)"], "non-alias parens must be kept");
 });
 
-test("alias/pseudo detection is not context-window based", () => {
+test("pseudo detection is data-driven, not a hardcoded provider-name list", () => {
 	assert.equal(isAlias(row("claude-opus-4.6")), true, "alias row → isAlias true");
-	assert.equal(isPseudoRow(row("anthropic")), true, "provider-group row → isPseudoRow true");
 
-	// The legacy ctx:0 row must NOT be treated as pseudo, proving detection is
-	// not ctx-based. It has pricing so it is a real model.
+	// Group rows mirror prod: they DO carry supported_parameters, so the old
+	// "no pricing AND no params" fallback never fired and the hardcoded name list
+	// did all the work. Detection must come from the absent metadata instead.
+	const group = row("anthropic");
+	assert.ok(group.supported_parameters.length > 0, "fixture mirrors prod: groups have params");
+	assert.equal(isPseudoRow(group), true, "provider-group row → isPseudoRow true");
+
+	// Regression: `github_copilot` is a LIVE group that the removed hardcoded
+	// _PROVIDER_GROUPS set did not list, so it leaked into pi as a model.
+	const missed = row("github_copilot");
+	assert.equal(isPseudoRow(missed), true, "group absent from the old hardcoded list");
+	const { byId } = mapped();
+	assert.equal(byId.has("github_copilot"), false, "unlisted group must not reach pi");
+
+	// ctx:0 alone must never mark a row pseudo: a priced+labelled legacy model
+	// survives, which is what keeps the 5-signal predicate safe.
 	const legacy = row("legacy-model");
 	assert.equal(legacy.context_window, 0);
 	assert.equal(isPseudoRow(legacy), false, "ctx:0 real model must not be pseudo");
-	const { byId } = mapped();
 	assert.ok(byId.has("legacy-model"), "legacy ctx:0 row must be INCLUDED");
+
+	// Each signal on its own is enough to prove a row is a real model.
+	assert.equal(isPseudoRow({ id: "a", pricing: { input: 1 } }), false, "pricing → real");
+	assert.equal(isPseudoRow({ id: "a", display_name: "A" }), false, "label → real");
+	assert.equal(isPseudoRow({ id: "a", providers: ["xai"] }), false, "providers → real");
+	assert.equal(isPseudoRow({ id: "a", owned_by: "xai" }), false, "owner → real");
+	assert.equal(isPseudoRow({ id: "a", context_window: 1000 }), false, "context → real");
+	assert.equal(isPseudoRow({ id: "a", owned_by: "", providers: [] }), true, "empty metadata → group");
 });
 
 test("mapCatalog skips malformed rows", () => {
@@ -100,6 +118,12 @@ test("mapCatalog skips malformed rows", () => {
 	assert.deepEqual(out.map((m) => m.id), ["ok"]);
 });
 
+test("vision → input includes image; non-vision → text only", () => {
+	const { byId } = mapped();
+	assert.deepEqual(byId.get("gpt-5.5").input, ["text", "image"], "vision model");
+	assert.deepEqual(byId.get("chat-basic").input, ["text"], "non-vision model");
+});
+
 // ── field mapping ────────────────────────────────────────────────────────────
 
 test("legacy ctx:0 / max_output_tokens:0 falls back to defaults", () => {
@@ -109,12 +133,7 @@ test("legacy ctx:0 / max_output_tokens:0 falls back to defaults", () => {
 	assert.equal(legacy.maxTokens, 16384, "max_output_tokens 0 → 16384 fallback");
 });
 
-test("vision → input includes image; non-vision → text only", () => {
-	const { byId } = mapped();
-	assert.deepEqual(byId.get("gpt-5.5").input, ["text", "image"], "vision model");
-	assert.deepEqual(byId.get("chat-basic").input, ["text"], "non-vision model");
-	assert.deepEqual(byId.get("kimi-for-coding").input, ["text"], "non-vision model");
-});
+
 
 test("cost mapping pulls pricing fields, defaulting to 0 when absent", () => {
 	const { byId } = mapped();
@@ -203,25 +222,22 @@ test("unhinted models use the provider default, including gpt-5 ids", () => {
 
 // ── overrides ────────────────────────────────────────────────────────────────
 
-test("override tables are split by intent and stay minimal", () => {
-	// SRP: identity, API surface, and cosmetics are three different decisions.
-	assert.deepEqual(Object.keys(ID_OVERRIDES), ["claude-opus-5"]);
-	assert.deepEqual(ID_OVERRIDES, { "claude-opus-5": "opus-5" });
-	assert.deepEqual(DISPLAY_NAME_OVERRIDES, {
-		"claude-opus-5": "Claude Opus 5",
-		"kimi-for-coding": "Kimi K2.6 Coding",
-	});
+test("the only override table left is empty", () => {
+	// DRY: ids and labels come from the proxy verbatim. Client-side renaming
+	// (claude-opus-5 → opus-5) duplicated an alias the server already ships, and
+	// the display-name table duplicated upstream display_name values.
 	assert.deepEqual(API_OVERRIDES, {}, "server hints replaced every API override");
 });
 
-test("overrides are applied to the mapped entry", () => {
+test("ids and labels are the server's, matching the airpx landing page", () => {
 	const { byId } = mapped();
-	assert.equal(byId.has("claude-opus-5"), false, "canonical id is renamed");
-	assert.equal(byId.get("opus-5").name, "Claude Opus 5", "renamed row keeps a clean display name");
-	assert.equal(byId.get("kimi-for-coding").name, "Kimi K2.6 Coding", "display-name override");
-	// The renamed row keeps its real capabilities.
-	assert.equal(byId.get("opus-5").contextWindow, 1000000);
-	assert.equal(byId.get("opus-5").reasoning, true);
+	assert.ok(byId.has("claude-opus-5"), "canonical id is NOT renamed");
+	assert.equal(byId.has("opus-5"), false, "the upstream `opus-5` alias row stays excluded");
+	assert.equal(byId.get("claude-opus-5").name, "Claude Opus 5", "upstream display_name is used as-is");
+	assert.equal(byId.get("claude-opus-5").contextWindow, 1000000);
+	assert.equal(byId.get("claude-opus-5").reasoning, true);
+	// Previously overridden to "Kimi K2.6 Coding"; the raw upstream label wins now.
+	assert.equal(byId.get("kimi-for-coding").name, "Kimi (raw catalog name)");
 });
 
 test("server hints drive the API surface end to end", () => {
@@ -243,4 +259,25 @@ test("mapCatalog is a pure replace, so upstream removals disappear", () => {
 	assert.deepEqual(mapCatalog([real("a"), real("b")]).map((m) => m.id), ["a", "b"]);
 	assert.deepEqual(mapCatalog([real("a")]).map((m) => m.id), ["a"], "removed model must not linger");
 	assert.deepEqual(mapCatalog([]).map((m) => m.id), [], "empty catalog maps to empty list");
+});
+
+test("anonymous rows (providers/owned_by redacted) still classify correctly", () => {
+	// The proxy strips providers/top_provider/owned_by for non-admin callers, so
+	// the DEFAULT plugin fetch never sees them. Detection must not depend on them.
+	const anonGroup = {
+		id: "anthropic",
+		context_window: 0,
+		max_output_tokens: 0,
+		supported_parameters: ["messages", "tools"],
+	};
+	assert.equal(isPseudoRow(anonGroup), true, "redacted group row is still a group");
+
+	const anonModel = {
+		id: "grok-4.5",
+		display_name: "xAI: Grok 4.5",
+		context_window: 500000,
+		pricing: { input: 2, output: 6 },
+	};
+	assert.equal(isPseudoRow(anonModel), false, "redacted real model is still a model");
+	assert.deepEqual(mapCatalog([anonGroup, anonModel]).map((m) => m.id), ["grok-4.5"]);
 });

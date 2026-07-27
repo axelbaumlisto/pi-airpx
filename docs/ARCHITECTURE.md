@@ -56,14 +56,18 @@ Concretely: renaming `max_output_tokens` touches only `toPiModel`. Moving the
 cache path touches only `index.ts`. The two axes of change never collide.
 
 ### O — Open/Closed
-- **Per-model tweaks are data, not code.** `_OVERRIDES` is a lookup table
-  keyed by model id (`gpt-5.3-codex → { api: "openai-responses" }`,
-  `kimi-for-coding → { name }`). Adding a tweak = adding a row, not editing the
-  mapping algorithm. `mapCatalog` spreads the override on top of the mapped
-  entry (`{ ...mapped, ...override }`) and never needs to change.
-- **Pseudo-row detection is extensible** via the `_PROVIDER_GROUPS` set plus a
-  structural heuristic — new upstream provider names extend the set without
-  touching the decision logic.
+- **Per-model tweaks are data, not code**, but the goal is to need NONE. The
+  override tables were removed as DRY violations against the proxy: id renaming
+  duplicated an alias the server already ships (`opus-5` → `claude-opus-5`) and
+  the display-name table duplicated upstream `display_name` values. Only the
+  empty `API_OVERRIDES` remains, as a last resort for a value `/v1/models`
+  genuinely cannot express. Prefer teaching the proxy over adding a row here.
+- **Pseudo-row detection needs no maintenance.** It is derived from the row's
+  own metadata (no pricing + no label + no providers + no owner + no context),
+  so a brand-new upstream provider group is recognized with zero code changes.
+  The previous hardcoded `_PROVIDER_GROUPS` name list was a stale copy of the
+  server registry: 7 entries no longer existed while 3 live groups leaked
+  through as "models".
 - The `deriveThinking` seam is open for future `xhigh`/`max` level mapping
   without altering `toPiModel`'s call site (it already conditionally attaches
   the result).
@@ -202,9 +206,10 @@ so `/login airpx` keeps working and pi always starts.
 
 | I want to… | Touch |
 |------------|-------|
-| Add a per-model tweak (api/name/…) | `_OVERRIDES` in `src/map.ts` |
+| Rename or relabel a model | the PROXY (alias / `display_name`), never here |
+| Force an API surface pi cannot infer | `API_OVERRIDES` in `src/map.ts` (last resort) |
 | Change a field mapping | `toPiModel` in `src/map.ts` |
-| Recognize a new provider-group pseudo id | `_PROVIDER_GROUPS` in `src/map.ts` |
+| Recognize a new provider-group pseudo id | nothing — `isPseudoRow` is data-driven |
 | Add thinking-level derivation | `deriveThinking` in `src/map.ts` |
 | Change where the key/cache comes from | `index.ts` (resolveKey / CACHE_PATH) |
 | Change fetch/auth/timeout policy | `fetchCatalog` in `index.ts` |

@@ -2,9 +2,10 @@
  * pi-airpx — login to the airpx LLM proxy and auto-import its model catalog.
  *
  * The auto-loaded catalog is the proxy's MAIN LIST — the anonymous
- * `GET https://airpx.cc/v1/models` response (= `proxy_public_models`, ~33
+ * `GET https://airpx.cc/v1/models` response (= `proxy_public_models`, ~25
  * canonical models after we skip alias/pseudo rows), WITH pricing and any
- * global discount already applied.
+ * global discount already applied. Ids and display names are used verbatim, so
+ * pi matches the airpx landing page exactly.
  *
  * IMPORTANT: we fetch the list ANONYMOUSLY (no Authorization header) because a
  * key's role is derived from the OWNER's user role — a normal user key may

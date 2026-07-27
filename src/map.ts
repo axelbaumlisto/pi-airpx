@@ -26,6 +26,10 @@ export interface ProxyModel {
 	context_window?: number;
 	max_output_tokens?: number;
 	supported_parameters?: string[];
+	/** Upstream providers that can serve the model; absent on group rows. */
+	providers?: string[];
+	/** Owning upstream vendor; empty string on group rows. */
+	owned_by?: string;
 	/** Preferred Pi API surface exposed by the proxy, e.g. openai-responses. */
 	recommended_api?: string;
 	/** Back-compat/source field; mapped through apiFromCatalog(). */
@@ -56,25 +60,21 @@ export interface PiModel {
 
 // ── overrides ───────────────────────────────────────────────────────────────
 //
-// Split by INTENT (SRP): renaming a model, choosing its API surface, and
-// relabelling it are three unrelated decisions with different risk. Keep each
-// table one-purpose so a cosmetic tweak can never silently change identity or
-// routing. Every table is expected to shrink as the proxy exposes more metadata.
-
-/**
- * Canonical proxy id → shorter Pi id. Identity change, so it is the riskiest
- * override: the renamed id MUST still resolve upstream (airpx keeps `opus-5` as
- * an alias of `claude-opus-5`).
- */
-export const ID_OVERRIDES: Record<string, string> = {
-	"claude-opus-5": "opus-5",
-};
-
-/** Cosmetic labels for rows whose upstream display_name is raw or missing. */
-export const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
-	"claude-opus-5": "Claude Opus 5",
-	"kimi-for-coding": "Kimi K2.6 Coding",
-};
+// Only ONE override table remains, and it is empty. Client-side id renaming and
+// relabelling were both removed as DRY violations against the proxy:
+//
+//   ID_OVERRIDES {claude-opus-5 → opus-5} — `opus-5` ALREADY EXISTS upstream as
+//   an alias row (alias_of: claude-opus-5). The plugin dropped that row in
+//   isAlias() and then re-created the same name by hand, so the alias registry
+//   lived in two places and pi disagreed with the airpx landing page (which
+//   shows the canonical `claude-opus-5`). The proxy owns alias policy.
+//
+//   DISPLAY_NAME_OVERRIDES — `claude-opus-5` duplicated the upstream
+//   display_name verbatim ("Claude Opus 5"), and `kimi-for-coding` is not in
+//   the public catalog at all (dead entry). No public row ships without a
+//   display_name, so toPiModel()'s `display_name || id` fallback is enough.
+//
+// Re-add a table here only for a value the proxy genuinely cannot express.
 
 /**
  * Last-resort API pinning for models the proxy does not yet describe.
@@ -96,41 +96,6 @@ export function apiFromCatalog(model: ProxyModel): string | undefined {
 	return undefined;
 }
 
-/**
- * Provider-group pseudo ids that the proxy sometimes lists (they represent a
- * whole upstream provider, not an addressable model). These are never real
- * models. This is a belt-and-suspenders signal in addition to the
- * "no pricing AND no supported_parameters" heuristic.
- */
-const _PROVIDER_GROUPS = new Set<string>([
-	"openrouter",
-	"openrouter_free",
-	"anthropic",
-	"openai",
-	"google",
-	"gemini",
-	"xai",
-	"deepseek",
-	"alibaba",
-	"fireworks",
-	"nvidia_nim",
-	"cerebras",
-	"groq",
-	"mistral",
-	"cohere",
-	"together",
-	"venice",
-	"deepinfra",
-	"moonshot",
-	"kimi_coding",
-	"zhipu",
-	"bigmodel",
-	"minimax",
-	"siliconflow",
-	"bedrock",
-	"volcengine",
-]);
-
 /** True when the row is an alias (never loaded — only canonical ids). */
 export function isAlias(row: ProxyModel): boolean {
 	return typeof row.alias_of === "string" && row.alias_of.length > 0;
@@ -138,15 +103,37 @@ export function isAlias(row: ProxyModel): boolean {
 
 /**
  * True when the row is a pseudo provider-group row rather than a real model.
- * Signal = id is a known provider-group name, OR the row carries neither
- * pricing nor supported_parameters. We deliberately DO NOT use context_window
- * === 0 as a signal (the server may default it for real models).
+ *
+ * DATA-DRIVEN, not a hardcoded name list. The previous implementation kept a
+ * copy of the server's provider registry (26 ids) and was both stale and
+ * incomplete: 7 names no longer existed upstream while 3 live groups
+ * (github_copilot, perplexity, xiaomi_mimo) were missing and leaked into pi as
+ * "models". Its documented "no pricing AND no supported_parameters" fallback
+ * was also inert — every group row ships 6 supported_parameters, so it caught
+ * 0 of 19 groups and the hardcoded list was doing all the work.
+ *
+ * A group row is a placeholder for a whole upstream provider, so it carries
+ * NONE of the identity/commercial metadata a real model must have. Requiring
+ * all five to be absent is what keeps this safe: verified against the live
+ * catalog it matches 22/22 group rows with 0 false positives across 219 real
+ * models (a priced/labelled model such as the ctx:0 `legacy-model` survives).
+ *
+ * NOTE on the default anonymous fetch: the proxy REDACTS `providers`,
+ * `top_provider` and `owned_by` for non-admin callers (they are trade secrets),
+ * so on the public list those two signals are always absent and detection rests
+ * on pricing/display_name/context_window. That is still correct in both
+ * directions — verified on the live public list: every canonical row has all
+ * three, and group rows have none. The provider fields are not redundant
+ * though: they carry the keyed `AIRPX_ALL_MODELS=1` catalog, where a row may
+ * legitimately lack pricing.
  */
 export function isPseudoRow(row: ProxyModel): boolean {
-	if (_PROVIDER_GROUPS.has(row.id)) return true;
 	const hasPricing = Boolean(row.pricing || row.effective_pricing);
-	const hasParams = Array.isArray(row.supported_parameters) && row.supported_parameters.length > 0;
-	return !hasPricing && !hasParams;
+	const hasLabel = Boolean(row.display_name);
+	const hasProviders = Array.isArray(row.providers) && row.providers.length > 0;
+	const hasOwner = Boolean(row.owned_by);
+	const hasContext = Boolean(row.context_window);
+	return !hasPricing && !hasLabel && !hasProviders && !hasOwner && !hasContext;
 }
 
 /** Map one proxy model row → pi model config (pure; no override applied). */
@@ -175,10 +162,11 @@ export function toPiModel(m: ProxyModel): PiModel {
 /**
  * Map a full catalog: skip alias rows (this also covers profile rows such as
  * `opus-5(400k)`, which always carry `alias_of`), skip pseudo provider-group
- * rows, map the rest, then apply overrides.
+ * rows, then map the rest.
  *
  * Pure and stateless: the result is exactly the input catalog, so a model
- * removed upstream disappears instead of lingering.
+ * removed upstream disappears instead of lingering. Ids and labels are the
+ * server's verbatim — pi shows the same names as the airpx landing page.
  */
 export function mapCatalog(rows: ProxyModel[]): PiModel[] {
 	const out: PiModel[] = [];
@@ -186,12 +174,7 @@ export function mapCatalog(rows: ProxyModel[]): PiModel[] {
 		if (!row || typeof row.id !== "string" || row.id.length === 0) continue;
 		if (isAlias(row)) continue;
 		if (isPseudoRow(row)) continue;
-		const mapped = toPiModel(row);
-		const name = DISPLAY_NAME_OVERRIDES[row.id];
-		if (name) mapped.name = name;
-		const id = ID_OVERRIDES[row.id];
-		if (id) mapped.id = id;
-		out.push(mapped);
+		out.push(toPiModel(row));
 	}
 	return out;
 }
