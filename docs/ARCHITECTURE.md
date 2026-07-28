@@ -11,7 +11,7 @@ For *usage* (install, `/login`, env vars, field mapping) see the
 
 pi-airpx registers a pi provider named `airpx` whose model list is fetched
 **live** from the airpx proxy's `GET /v1/models`. By default it loads the
-proxy's **main list** (anonymous response = `proxy_public_models`, ~26 canonical
+proxy's **main list** (anonymous response = `proxy_public_models`, the canonical
 super-current models) with prices and discounts already applied. Auth is an
 `sk-proxy-…` key entered via `/login airpx`, falling back to `AIRPX_API_KEY`
 when no credential is stored — the file always wins (`resolveKey()` returns
@@ -124,7 +124,7 @@ fixture and zero mocks.
 - **Two files, no build step.** Runs under `node --experimental-strip-types`;
   no bundler, no transpile, no framework.
 - **Anonymous fetch by default.** The subtle "key role is the owner's role, so
-  a user key can see all 348 models" problem is solved by the *simplest*
+  a user key can see the entire catalog" problem is solved by the *simplest*
   possible move — don't send the key when fetching the list. No server flag, no
   client-side allowlist reconstruction, no role parsing.
 - **Server owns authorization.** The plugin does not re-implement access
