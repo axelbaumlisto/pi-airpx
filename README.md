@@ -17,7 +17,7 @@ GLM, Qwen, Grok, …) with pooled keys, fallback routing, and unified pricing.
 This plugin makes those models appear natively in pi's `/model` picker.
 
 By default the plugin loads the proxy's **main list**: the anonymous
-`GET https://airpx.cc/v1/models` response (`proxy_public_models`, the ~25
+`GET https://airpx.cc/v1/models` response (`proxy_public_models`, the ~26
 super-current canonical models), with pricing and any global discount already
 applied. It skips alias rows and provider-group pseudo rows, and it does **not**
 load free/service models beyond what the main list already exposes.
@@ -59,16 +59,33 @@ your `sk-proxy-…` key (get one at https://airpx.cc).
 ### Get a key
 
 Sign in at **https://airpx.cc**, create an `sk-proxy-…` API key, and use it with
-`/login airpx` or `AIRPX_API_KEY`. The same key works with any OpenAI-compatible
-client pointed at `https://airpx.cc/v1`.
+`/login airpx` (preferred — stored in `auth.json` with `0600`) or, for headless
+setups, `AIRPX_API_KEY`. The same key works with any OpenAI-compatible client
+pointed at `https://airpx.cc/v1`.
 
 ## Config
+
+Every environment variable is optional — with a key saved by `/login airpx` the
+plugin needs none of them. The plugin registers no CLI flags of its own; use the
+standard `pi --model airpx/<id>`.
 
 | Env | Default | Meaning |
 |-----|---------|---------|
 | `AIRPX_API_KEY` | — | `sk-proxy-...` key (alternative to `/login airpx`) |
 | `AIRPX_BASE_URL` | `https://airpx.cc/v1` | proxy base URL (use `http://127.0.0.1:18100/v1` for local dev) |
 | `AIRPX_ALL_MODELS` | — | set to `1` to fetch the FULL keyed catalog (still skips alias/pseudo rows) |
+
+**Credential precedence: `auth.json` wins over the environment.** The stored
+`airpx` entry is read first and `AIRPX_API_KEY` is only a fallback, so exporting
+the variable while a credential is saved changes nothing — log out or edit
+`~/.pi/agent/auth.json` to switch keys.
+
+Store the key in `auth.json` (created `0600` by `/login`) rather than exporting
+it from your shell: `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` pointed at the proxy
+are a common shortcut that backfires — pi then registers its own built-in
+`anthropic` and `openai` providers from those names, and the same proxy shows up
+a second time in `/model` under a different name and with pi's model metadata
+instead of the catalog's.
 
 ## How it works
 

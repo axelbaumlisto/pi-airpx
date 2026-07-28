@@ -11,10 +11,12 @@ For *usage* (install, `/login`, env vars, field mapping) see the
 
 pi-airpx registers a pi provider named `airpx` whose model list is fetched
 **live** from the airpx proxy's `GET /v1/models`. By default it loads the
-proxy's **main list** (anonymous response = `proxy_public_models`, ~33 canonical
+proxy's **main list** (anonymous response = `proxy_public_models`, ~26 canonical
 super-current models) with prices and discounts already applied. Auth is an
-`sk-proxy-…` key entered via `/login airpx` (or `AIRPX_API_KEY`); the key is
-used for **inference**, not for fetching the catalog.
+`sk-proxy-…` key entered via `/login airpx`, falling back to `AIRPX_API_KEY`
+when no credential is stored — the file always wins (`resolveKey()` returns
+`stored ?? env.AIRPX_API_KEY`). The key is used for **inference**, not for
+fetching the catalog.
 
 ---
 
