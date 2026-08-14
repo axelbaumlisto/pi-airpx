@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0
+
+### Per-model thinking levels
+
+pi's `/model` picker now offers exactly the reasoning-effort levels each model
+actually accepts, instead of the same generic `off..high` ladder for everything.
+`grok-4.6`, for example, gains its `xhigh` tier.
+
+Until now this plugin deliberately emitted no `thinkingLevelMap` at all, because
+inventing levels the upstream does not advertise would silently send unsupported
+effort values. That constraint has not been relaxed — the proxy now *declares* a
+validated ladder per model (`reasoning_levels`), so a declared level is no longer
+an invention.
+
+Nothing else changes:
+
+- models the server has not annotated (`reasoning_levels_declared: false`),
+  non-reasoning models, and older backends that omit the fields keep pi's default
+  ladder exactly as before;
+- a declared ladder identical to the default is not emitted, to avoid a redundant
+  map that can only drift.
+
+Levels the model rejects are marked unsupported rather than omitted, so pi hides
+them. This is not cosmetic: `grok-4.6` returns `400 Invalid reasoning effort` for
+`max`, so offering that level would break the model the moment it was selected.
+
 ## 0.4.0
 
 ### ⚠️ BREAKING — the model id `opus-5` is now `claude-opus-5`
