@@ -45,12 +45,80 @@ export interface ProxyModel {
 	is_primary?: boolean;
 	pricing?: ProxyPricing;
 	effective_pricing?: ProxyPricing;
+	/**
+	 * Effort ladder this specific model accepts, ordered minimal→max, e.g.
+	 * `["minimal","low","medium","high","xhigh"]`. Server-validated. Absent on
+	 * older backends.
+	 */
+	reasoning_levels?: string[];
+	/**
+	 * False when the server is serving its conservative fallback because nobody
+	 * annotated the model yet — NOT a real declaration. We must not turn a
+	 * fallback into a thinkingLevelMap, or an un-annotated model would silently
+	 * gain or lose levels. Absent on older backends.
+	 */
+	reasoning_levels_declared?: boolean;
 }
 
 // ── pi ProviderModelConfig (subset we emit) ─────────────────────────────────
-// We deliberately emit no thinkingLevelMap: pi's default off..high ladder is
-// correct for every catalog model, and inventing levels the upstream does not
-// advertise would silently send unsupported effort values.
+// thinkingLevelMap is emitted ONLY for models whose ladder the server explicitly
+// declares (`reasoning_levels_declared === true`).
+//
+// The original rule here was "emit none at all", because inventing levels the
+// upstream does not advertise silently sends unsupported effort values. That
+// reasoning was correct and is preserved — what changed is that the server now
+// states the ladder per model, so a declared level is no longer an invention.
+//
+// Everything else keeps the old behaviour byte-for-byte: an un-annotated model,
+// or any response from an older backend, emits no map and therefore keeps pi's
+// default off..high ladder.
+//
+// The cost of getting this wrong is concrete: probing grok-4.6 live showed
+// minimal/low/medium/high/xhigh all return 200 while `max` returns
+// 400 "Invalid reasoning effort". Offering a level the model rejects turns a
+// working model into an error the moment the user selects it.
+
+const PI_STANDARD_LEVELS = ["minimal", "low", "medium", "high"] as const;
+const PI_EXTENDED_LEVELS = ["xhigh", "max"] as const;
+/** pi thinking levels in ladder order; `off` is always implicit. */
+export const PI_THINKING_LEVELS = [
+	...PI_STANDARD_LEVELS,
+	...PI_EXTENDED_LEVELS,
+] as const;
+
+/**
+ * Build pi's tristate thinkingLevelMap from the server's declared ladder.
+ *
+ * Tristate per pi's docs: string = supported (that value is sent upstream),
+ * `null` = explicitly unsupported (hidden/clamped), omitted = default.
+ *
+ * Returns undefined when no map must be emitted: not a reasoning model, no
+ * server declaration, an older backend, or a ladder that adds nothing over
+ * pi's default — a redundant map is noise that can only drift.
+ */
+export function toThinkingLevelMap(
+	m: ProxyModel,
+): Record<string, string | null> | undefined {
+	if (!m.reasoning) return undefined;
+	if (m.reasoning_levels_declared !== true) return undefined;
+	const declared = new Set(
+		(m.reasoning_levels ?? []).map((l) => String(l).trim().toLowerCase()),
+	);
+	if (declared.size === 0) return undefined;
+
+	// Emit only when it differs from pi's default (standard levels on, extended off).
+	const addsExtended = PI_EXTENDED_LEVELS.some((l) => declared.has(l));
+	const hidesStandard = PI_STANDARD_LEVELS.some((l) => !declared.has(l));
+	if (!addsExtended && !hidesStandard) return undefined;
+
+	const map: Record<string, string | null> = {};
+	for (const level of PI_THINKING_LEVELS) {
+		// The proxy speaks OpenAI `reasoning_effort`, so pi's level name IS the
+		// upstream value — no translation table that could drift out of sync.
+		map[level] = declared.has(level) ? level : null;
+	}
+	return map;
+}
 
 export interface PiModel {
 	id: string;
@@ -62,6 +130,11 @@ export interface PiModel {
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	/** Per-model API override (e.g. openai-responses). */
 	api?: string;
+	/**
+	 * Tristate effort ladder (string = supported, null = hidden). Emitted only
+	 * for models whose ladder the server declares; see toThinkingLevelMap().
+	 */
+	thinkingLevelMap?: Record<string, string | null>;
 }
 
 // ── overrides ───────────────────────────────────────────────────────────────
@@ -176,6 +249,8 @@ export function toPiModel(m: ProxyModel): PiModel {
 	};
 	const api = apiFromCatalog(m);
 	if (api) model.api = api;
+	const levelMap = toThinkingLevelMap(m);
+	if (levelMap) model.thinkingLevelMap = levelMap;
 	return model;
 }
 
