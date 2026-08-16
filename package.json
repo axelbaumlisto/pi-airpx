@@ -1,6 +1,6 @@
 {
   "name": "pi-airpx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Log in to the airpx LLM proxy (https://airpx.cc) with an sk-proxy API key and auto-import its model catalog (prices, context windows, reasoning, vision) into the pi coding agent.",
   "type": "module",
   "license": "MIT",

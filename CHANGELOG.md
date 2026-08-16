@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.1
+
+### Conditional catalog fetch, and policy that survives an offline start
+
+- **ETag / 304.** The catalog request now sends `If-None-Match`, mirroring what pi
+  already does for its built-in providers (`models-store.json` keeps an etag per
+  provider). An unchanged catalog costs a 304 instead of re-downloading every model
+  on each start. Requires a backend that serves an ETag; older ones just 200 as before.
+- **Picker policy no longer skipped on a cache-only start.** The cache now stores the
+  raw catalog rows alongside the mapped models, because policy (`picker_enabled` /
+  `policy.state`) lives on fields `PiModel` does not carry. Previously a start that
+  could not reach the proxy — or a 304 — left the policy unapplied.
+
 ## 0.6.0
 
 ### The server now decides which models a client offers by default

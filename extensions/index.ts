@@ -88,7 +88,17 @@ function catalogDeps(key: string | undefined): CatalogDeps {
 		readCache: () => parseCachedModels(readFileSync(CACHE_PATH, "utf8")),
 		writeCache: (models) => {
 			mkdirSync(dirname(CACHE_PATH), { recursive: true });
-			writeFileSync(CACHE_PATH, JSON.stringify({ models }, null, 2));
+			// Persist the RAW rows next to the mapped models: picker policy
+			// (picker_enabled / policy.state) lives on fields PiModel does not
+			// carry, and a cache-only start must still honour server policy.
+			writeFileSync(
+				CACHE_PATH,
+				JSON.stringify(
+					{ models, rows: lastFetchedRows, etag: lastEtag, checkedAt: Date.now() },
+					null,
+					2,
+				),
+			);
 		},
 		log: (message) => console.error(`[pi-airpx] ${message}`),
 	};
@@ -110,6 +120,12 @@ async function fetchCatalog(key?: string): Promise<PiModel[]> {
 		? { Authorization: `Bearer ${key}` }
 		: {};
 
+	// Conditional request, mirroring pi's own models-store.json (which keeps an
+	// etag per provider): an unchanged catalog costs a 304 instead of a full
+	// re-download. Fail-open — a missing/!ok etag simply means a normal fetch.
+	const cachedTag = readCachedEtag();
+	if (cachedTag) headers["If-None-Match"] = cachedTag;
+
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 	let res: Response;
@@ -117,6 +133,12 @@ async function fetchCatalog(key?: string): Promise<PiModel[]> {
 		res = await fetch(`${baseUrl()}/models`, { headers, signal: controller.signal });
 	} finally {
 		clearTimeout(timer);
+	}
+
+	if (res.status === 304) {
+		// Unchanged: reuse the cached rows so policy still applies this run.
+		lastFetchedRows = readCachedRows();
+		return parseCachedModels(readFileSync(CACHE_PATH, "utf8")) ?? [];
 	}
 
 	if (res.status === 401 || res.status === 403) {
@@ -130,6 +152,7 @@ async function fetchCatalog(key?: string): Promise<PiModel[]> {
 	const payload = (await res.json()) as { data?: ProxyModel[] };
 	// Keep the RAW rows: picker policy lives on fields toPiModel() does not carry.
 	lastFetchedRows = payload.data ?? [];
+	lastEtag = res.headers.get("etag") ?? "";
 	return mapCatalog(lastFetchedRows);
 }
 
@@ -206,6 +229,31 @@ const SETTINGS_PATH = join(homedir(), ".pi", "agent", "settings.json");
 
 /** Raw rows from the most recent successful fetch; empty when only cache was used. */
 let lastFetchedRows: ProxyModel[] = [];
+
+/** Etag from the most recent successful fetch, persisted alongside the cache. */
+let lastEtag = "";
+
+/** Etag persisted by the last successful fetch. Best-effort, never throws. */
+function readCachedEtag(): string {
+	try {
+		const parsed = JSON.parse(readFileSync(CACHE_PATH, "utf8")) as { etag?: unknown };
+		return typeof parsed.etag === "string" ? parsed.etag : "";
+	} catch {
+		return "";
+	}
+}
+
+/** Raw rows persisted by the last successful fetch. Best-effort, never throws. */
+function readCachedRows(): ProxyModel[] {
+	try {
+		const parsed = JSON.parse(readFileSync(CACHE_PATH, "utf8")) as {
+			rows?: unknown;
+		};
+		return Array.isArray(parsed.rows) ? (parsed.rows as ProxyModel[]) : [];
+	} catch {
+		return [];
+	}
+}
 
 function syncPickerScope(rows: ProxyModel[]): void {
 	if (process.env.LLM_PROXY_NO_PICKER_SYNC === "1") return;
@@ -306,7 +354,10 @@ async function loadAndRegister(pi: ExtensionAPI, key: string | undefined): Promi
 	// Registration is NOT filtered by picker policy: a deprecated model stays
 	// addressable, it is merely not offered by default.
 	register(pi, key, models);
-	syncPickerScope(lastFetchedRows);
+	// Prefer this run's fresh rows; fall back to the cached ones so a start that
+	// could not reach the proxy still applies the last-known server policy
+	// instead of silently skipping the sync.
+	syncPickerScope(lastFetchedRows.length > 0 ? lastFetchedRows : readCachedRows());
 
 	// First-run onboarding hint: with no key configured the models are loaded but
 	// pi keeps them UNAVAILABLE in /model until auth is set (documented pi
