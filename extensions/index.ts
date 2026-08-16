@@ -114,7 +114,7 @@ function catalogDeps(key: string | undefined): CatalogDeps {
  *
  * Throws KeyRejectedError on 401/403 (only reachable in the keyed path).
  */
-async function fetchCatalog(key?: string): Promise<PiModel[]> {
+async function fetchCatalog(key?: string, external?: AbortSignal): Promise<PiModel[]> {
 	const withKey = useAllModels() && Boolean(key);
 	const headers: Record<string, string> = withKey
 		? { Authorization: `Bearer ${key}` }
@@ -128,11 +128,18 @@ async function fetchCatalog(key?: string): Promise<PiModel[]> {
 
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+	// pi documents that provider callbacks MUST pass its signal to blocking I/O:
+	// cancellation has to stop the caller waiting. We keep our own timeout as
+	// well, so abort on whichever fires first.
+	const onExternalAbort = () => controller.abort();
+	external?.addEventListener("abort", onExternalAbort, { once: true });
+	if (external?.aborted) controller.abort();
 	let res: Response;
 	try {
 		res = await fetch(`${baseUrl()}/models`, { headers, signal: controller.signal });
 	} finally {
 		clearTimeout(timer);
+		external?.removeEventListener("abort", onExternalAbort);
 	}
 
 	if (res.status === 304) {
@@ -235,7 +242,7 @@ async function refreshCatalog(
 	context: RefreshContext,
 ): Promise<PiModel[]> {
 	try {
-		const fresh = await fetchCatalog(key);
+		const fresh = await fetchCatalog(key, context.signal);
 		if (fresh.length === 0) throw new Error("empty catalog");
 		syncPickerScope(lastFetchedRows.length > 0 ? lastFetchedRows : readCachedRows());
 		try {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+Pass pi's abort signal into the catalog fetch. `refreshModels` receives a signal and
+pi documents that provider callbacks must forward it to blocking I/O; without that,
+a cancelled refresh surfaced as an unhandled `AbortError` and pi failed to start.
+The plugin's own timeout still applies — whichever fires first wins.
+
 ## 0.7.0
 
 ### Catalog refresh now goes through pi's own mechanism
