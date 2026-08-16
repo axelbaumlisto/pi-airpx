@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0
+
+### Catalog refresh now goes through pi's own mechanism
+
+The plugin previously owned a private cache file and refreshed only at startup.
+It now implements `refreshModels`, the hook pi calls for its built-in providers,
+so airpx participates in `pi update --models` and in any runtime refresh exactly
+like `github-copilot`, `openai` or `openrouter` — whose catalogs live in
+`models-store.json` with an etag apiece.
+
+Catalog metadata is handed back through pi's generation-checked
+`context.publish({ persist })` instead of being written to a private file.
+
+**A refresh never empties the picker.** `refreshModels` REPLACES the registered
+model list, so a failed refresh falls back to pi's own persisted snapshot
+(`context.stored`), then to the legacy cache, and only returns an empty list when
+no catalog is known at all. Returning `[]` on a transient network error is exactly
+what emptied opencode's Copilot provider, so it is asserted against.
+
 ## 0.6.1
 
 ### Conditional catalog fetch, and policy that survives an offline start

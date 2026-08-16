@@ -208,6 +208,70 @@ async function validateKey(k: string): Promise<void> {
 	}
 }
 
+// ── pi-native catalog refresh ────────────────────────────────────────────────
+
+/** Minimal shape of pi's refreshModels context (only what we consume). */
+interface RefreshContext {
+	signal?: AbortSignal;
+	stored?: { models?: unknown } | null;
+	publish?: (update: { persist?: unknown }) => void;
+}
+
+/**
+ * Pi-driven catalog refresh.
+ *
+ * Contract notes that matter:
+ *   * The returned list REPLACES the registered models, so every failure path
+ *     must return a non-empty list when one is known. Returning [] on a network
+ *     blip would empty the model picker.
+ *   * `context.stored` is pi's own persisted snapshot for this provider — the
+ *     same store the built-in providers use. We prefer it over our legacy cache
+ *     file so there is one source of truth going forward.
+ *   * Persisting is generation-checked by pi via `context.publish`, which is why
+ *     we hand the snapshot back instead of writing a file ourselves.
+ */
+async function refreshCatalog(
+	key: string | undefined,
+	context: RefreshContext,
+): Promise<PiModel[]> {
+	try {
+		const fresh = await fetchCatalog(key);
+		if (fresh.length === 0) throw new Error("empty catalog");
+		syncPickerScope(lastFetchedRows.length > 0 ? lastFetchedRows : readCachedRows());
+		try {
+			context.publish?.({
+				persist: {
+					models: fresh,
+					checkedAt: Date.now(),
+					...(lastEtag ? { etag: lastEtag } : {}),
+				},
+			});
+		} catch {
+			/* persisting is best-effort; the live list is what matters */
+		}
+		return fresh;
+	} catch (err) {
+		// Keep whatever we already had: pi's snapshot first, then our own cache.
+		const stored = Array.isArray(context.stored?.models)
+			? (context.stored?.models as PiModel[])
+			: [];
+		if (stored.length > 0) return stored;
+		const cached = attemptRead();
+		if (cached.length > 0) return cached;
+		console.error(`[pi-airpx] refresh failed and no catalog is known: ${String(err)}`);
+		return [];
+	}
+}
+
+/** Legacy cache read, kept as the last resort during the transition. */
+function attemptRead(): PiModel[] {
+	try {
+		return parseCachedModels(readFileSync(CACHE_PATH, "utf8")) ?? [];
+	} catch {
+		return [];
+	}
+}
+
 // ── picker scope sync (server-decided, Copilot-style) ────────────────────────
 //
 // The proxy owns the "offer this model by default" decision (picker_enabled /
@@ -290,6 +354,18 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
 		// takes over when the credential is an oauth entry from /login.
 		...(key ? { apiKey: key } : {}),
 		models: models as unknown as Model<Api>[] as never,
+		// Pi's own catalog-refresh hook. Registering it means airpx participates
+		// in `pi update --models` and in any runtime refresh exactly like the
+		// built-in providers, whose catalogs live in models-store.json with an
+		// etag apiece — instead of this plugin owning a private cache file and a
+		// private refresh moment.
+		//
+		// Returned models REPLACE the ones passed above, so a refresh that fails
+		// must return the current list rather than an empty one: an empty return
+		// would wipe the picker (the failure mode that emptied opencode's Copilot
+		// provider). See refreshCatalog().
+		refreshModels: (async (context: RefreshContext) =>
+			await refreshCatalog(key, context)) as never,
 		oauth: {
 			name: "airpx (paste sk-proxy key)",
 			async login(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
