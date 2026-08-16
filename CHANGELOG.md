@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.0
+
+### The server now decides which models a client offers by default
+
+Modelled on GitHub Copilot's `/models` contract (`model_picker_enabled` +
+`policy.state`). The proxy publishes the decision, this plugin filters on the fly:
+
+- a newly published model appears in pi's Ctrl+P scope with **no client edit**;
+- a model the server marks `deprecated`/`disabled` disappears from that scope
+  everywhere, again with no client edit.
+
+`enabledModels` in `~/.pi/agent/settings.json` is kept in sync for you, under strict
+limits: only `airpx/...` entries are ever touched, non-airpx entries are preserved
+verbatim, and a *missing* `enabledModels` is left missing (absent means "everything is
+in scope" — writing a list there would silently narrow your picker). Opt out with
+`LLM_PROXY_NO_PICKER_SYNC=1`. Changes apply on the next start, since pi resolves the
+scope once per session.
+
+**Hidden is not removed.** A deprecated model is still registered and fully
+addressable — it is simply not offered by default.
+
+Two rules are copied from real failures rather than taste:
+
+- **Fail-open.** When GitHub started returning `model_picker_enabled: false` for every
+  model, opencode's Copilot provider surfaced zero models. Here a missing or
+  unrecognised signal always means visible; only an explicit negative hides.
+- **No client-side exclusion list.** `github/copilot-cli` hid `gemini-2.5-pro` from its
+  picker via a hardcoded id set regardless of what the API returned. This plugin keeps
+  no such list — the server is the only source of the decision.
+
+Requires a backend serving `picker_enabled` / `policy`; older backends are unaffected
+(everything stays visible).
+
 ## 0.5.0
 
 ### Per-model thinking levels

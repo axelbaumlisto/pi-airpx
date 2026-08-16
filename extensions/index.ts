@@ -51,7 +51,7 @@ import {
 	resolveCatalog,
 	resolveKey as resolveKeyPolicy,
 } from "../src/catalog.ts";
-import { type PiModel, type ProxyModel, mapCatalog } from "../src/map.ts";
+import { type PiModel, type ProxyModel, mapCatalog, pickerPatterns } from "../src/map.ts";
 
 // PROVIDER is imported from src/catalog.ts: the provider id doubles as the
 // auth.json key, so the registration below and the credential lookup there must
@@ -128,7 +128,9 @@ async function fetchCatalog(key?: string): Promise<PiModel[]> {
 		);
 	}
 	const payload = (await res.json()) as { data?: ProxyModel[] };
-	return mapCatalog(payload.data ?? []);
+	// Keep the RAW rows: picker policy lives on fields toPiModel() does not carry.
+	lastFetchedRows = payload.data ?? [];
+	return mapCatalog(lastFetchedRows);
 }
 
 /**
@@ -180,6 +182,51 @@ async function validateKey(k: string): Promise<void> {
 	if (!res.ok) {
 		// Server-side hiccup (5xx etc.): don't block login either.
 		console.error(`[pi-airpx] could not verify key (HTTP ${res.status}); saving anyway`);
+	}
+}
+
+// ── picker scope sync (server-decided, Copilot-style) ────────────────────────
+//
+// The proxy owns the "offer this model by default" decision (picker_enabled /
+// policy.state on /v1/models). pi resolves its Ctrl+P scope from `enabledModels`
+// at session start and exposes it read-only, so the only way to honour server
+// policy is to keep that setting in sync on disk.
+//
+// Rules, chosen so this can never surprise the user:
+//   * ONLY `airpx/...` entries are ever touched. Anything else in the list is
+//     preserved verbatim — this is a user setting we are borrowing, not owning.
+//   * A missing `enabledModels` is left missing: absent means "everything is in
+//     scope", and writing a list would silently NARROW the user's picker.
+//   * Opt-out via LLM_PROXY_NO_PICKER_SYNC=1.
+//   * Best-effort: any error is swallowed, because a settings file is never worth
+//     breaking a session over.
+// Takes effect on the next start, since pi reads the scope once per session.
+
+const SETTINGS_PATH = join(homedir(), ".pi", "agent", "settings.json");
+
+/** Raw rows from the most recent successful fetch; empty when only cache was used. */
+let lastFetchedRows: ProxyModel[] = [];
+
+function syncPickerScope(rows: ProxyModel[]): void {
+	if (process.env.LLM_PROXY_NO_PICKER_SYNC === "1") return;
+	try {
+		const raw = readFileSync(SETTINGS_PATH, "utf8");
+		const settings = JSON.parse(raw) as { enabledModels?: unknown };
+		const current = settings.enabledModels;
+		// Not configured ⇒ every model is in scope. Do not narrow it.
+		if (!Array.isArray(current)) return;
+		const foreign = current.filter(
+			(e) => typeof e === "string" && !e.startsWith("airpx/"),
+		) as string[];
+		const wanted = pickerPatterns(rows);
+		if (wanted.length === 0) return; // catalog unavailable — keep what we have
+		const next = [...foreign, ...wanted];
+		const prev = current.filter((e) => typeof e === "string") as string[];
+		if (prev.length === next.length && prev.every((v, i) => v === next[i])) return;
+		settings.enabledModels = next;
+		writeFileSync(SETTINGS_PATH, `${JSON.stringify(settings, null, 2)}\n`);
+	} catch {
+		/* best-effort only */
 	}
 }
 
@@ -256,7 +303,10 @@ function register(pi: ExtensionAPI, key: string | undefined, models: PiModel[]):
 async function loadAndRegister(pi: ExtensionAPI, key: string | undefined): Promise<void> {
 	const { models } = await resolveCatalog(catalogDeps(key));
 	// Register regardless — even an empty list keeps /login airpx working.
+	// Registration is NOT filtered by picker policy: a deprecated model stays
+	// addressable, it is merely not offered by default.
 	register(pi, key, models);
+	syncPickerScope(lastFetchedRows);
 
 	// First-run onboarding hint: with no key configured the models are loaded but
 	// pi keeps them UNAVAILABLE in /model until auth is set (documented pi

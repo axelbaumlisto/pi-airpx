@@ -58,6 +58,35 @@ export interface ProxyModel {
 	 * gain or lose levels. Absent on older backends.
 	 */
 	reasoning_levels_declared?: boolean;
+	/**
+	 * Server's "offer this model by default" decision, mirroring GitHub Copilot's
+	 * `model_picker_enabled`. Absent on older backends.
+	 */
+	picker_enabled?: boolean;
+	/** Server policy, mirroring Copilot's `policy.state`. Absent on older backends. */
+	policy?: { state?: string };
+}
+
+// ── picker policy (server-decided, client-filtered) ───────────────────────────
+// The proxy decides which models a client offers by default; we filter on the fly
+// and persist NOTHING. Publishing a model is then the only step needed to surface
+// it, and deprecating one removes it without touching any client config.
+//
+// FAIL-OPEN, and not as a matter of taste: when GitHub started returning
+// `model_picker_enabled: false` for every model, opencode's Copilot provider
+// surfaced ZERO models (opencode#42083). A picker must never hinge on one positive
+// flag — missing or unrecognised means usable.
+//
+// We also deliberately do NOT keep a client-side exclusion list. github/copilot-cli
+// hid `gemini-2.5-pro` from its picker via a hardcoded id set regardless of what the
+// API returned (copilot-cli#3633); the server is the only source of this decision.
+const POLICY_HIDDEN_STATES = new Set(["disabled", "deprecated"]);
+
+/** True when the server says this model should not be offered by default. */
+export function isPickerHidden(m: ProxyModel): boolean {
+	const state = String(m.policy?.state ?? "").trim().toLowerCase();
+	if (POLICY_HIDDEN_STATES.has(state)) return true;
+	return m.picker_enabled === false;
 }
 
 // ── pi ProviderModelConfig (subset we emit) ─────────────────────────────────
@@ -263,6 +292,25 @@ export function toPiModel(m: ProxyModel): PiModel {
  * removed upstream disappears instead of lingering. Ids and labels are the
  * server's verbatim — pi shows the same names as the airpx landing page.
  */
+/**
+ * Ids the server currently wants offered by default, as `airpx/<id>` patterns.
+ *
+ * Used to keep `enabledModels` (pi's Ctrl+P scope) in sync with server policy, so
+ * a newly published model appears without anyone editing settings, and a
+ * deprecated one disappears everywhere. Registration is NOT filtered by this —
+ * hidden models stay fully addressable, they are just not offered by default.
+ */
+export function pickerPatterns(rows: ProxyModel[], provider = "airpx"): string[] {
+	const out: string[] = [];
+	for (const row of rows) {
+		if (!row || typeof row.id !== "string" || row.id.length === 0) continue;
+		if (isAlias(row) || isPseudoRow(row)) continue;
+		if (isPickerHidden(row)) continue;
+		out.push(`${provider}/${row.id}`);
+	}
+	return out;
+}
+
 export function mapCatalog(rows: ProxyModel[]): PiModel[] {
 	const out: PiModel[] = [];
 	for (const row of rows) {
