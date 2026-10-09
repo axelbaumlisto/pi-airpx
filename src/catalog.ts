@@ -30,6 +30,38 @@ export interface CatalogResult {
 }
 
 /**
+ * pi's generation-checked persistence callback.
+ *
+ * It is ASYNC: pi implements it as `raceWithAbortSignal(queued, signal)`, so the
+ * returned promise REJECTS with an AbortError whenever a newer refresh
+ * supersedes this one. Typing it `=> void` is what let a dropped promise slip
+ * past the compiler and kill the host process (0.7.2).
+ */
+export type PublishFn = (update: { persist?: unknown }) => void | Promise<unknown>;
+
+/**
+ * Hand a snapshot to pi without ever letting persistence affect the caller.
+ *
+ * Two distinct hazards, both routine:
+ *   * a REJECTED promise (refresh superseded) — unobserved, Node terminates the
+ *     whole pi process with an unhandled rejection;
+ *   * a synchronous throw — the only thing a bare `try/catch` ever caught.
+ *
+ * Neither may propagate, and neither may be awaited: the fresh catalog has to
+ * be returned immediately, so this is deliberately fire-and-FORGET-SAFELY.
+ */
+export function publishSnapshot(
+	publish: PublishFn | undefined,
+	update: { persist?: unknown },
+): void {
+	try {
+		void Promise.resolve(publish?.(update)).catch(() => {});
+	} catch {
+		/* persisting is best-effort; the live list is what matters */
+	}
+}
+
+/**
  * A live API that returns ZERO models is a broken/half-deployed upstream, not a
  * catalog that legitimately became empty: airpx fails /readyz on an empty model
  * registry, and its deploy gate requires /v1/models to contain at least one id.

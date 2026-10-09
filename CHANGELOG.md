@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3
+
+Same behaviour as 0.7.2, stated once. The publish contract moved into
+`publishSnapshot()` in `src/catalog.ts` — the I/O-free policy module the rest of
+the plugin already tests directly — so `extensions/index.ts` just hands pi the
+snapshot, and the regression suite exercises the real function instead of
+re-implementing it and pinning the source with regexes.
+
 ## 0.7.2
 
 Never drop the promise `context.publish` returns. pi implements the callback as
