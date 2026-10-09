@@ -221,7 +221,14 @@ async function validateKey(k: string): Promise<void> {
 interface RefreshContext {
 	signal?: AbortSignal;
 	stored?: { models?: unknown } | null;
-	publish?: (update: { persist?: unknown }) => void;
+	/**
+	 * Returns a promise. pi implements it as
+	 * `raceWithAbortSignal(queued, signal)`, so it REJECTS with an AbortError
+	 * whenever a newer refresh supersedes this one — a routine event, not a
+	 * failure. Dropping that promise makes Node kill the host process with an
+	 * unhandled rejection, so it must always be observed. See refreshCatalog().
+	 */
+	publish?: (update: { persist?: unknown }) => void | Promise<unknown>;
 }
 
 /**
@@ -236,6 +243,9 @@ interface RefreshContext {
  *     file so there is one source of truth going forward.
  *   * Persisting is generation-checked by pi via `context.publish`, which is why
  *     we hand the snapshot back instead of writing a file ourselves.
+ *   * `context.publish` is ASYNC and rejects on supersede. We do not await it —
+ *     the fresh list must be returned immediately — but we must still attach a
+ *     handler, or a superseded refresh takes the whole pi process down.
  */
 async function refreshCatalog(
 	key: string | undefined,
@@ -246,13 +256,18 @@ async function refreshCatalog(
 		if (fresh.length === 0) throw new Error("empty catalog");
 		syncPickerScope(lastFetchedRows.length > 0 ? lastFetchedRows : readCachedRows());
 		try {
-			context.publish?.({
+			const published = context.publish?.({
 				persist: {
 					models: fresh,
 					checkedAt: Date.now(),
 					...(lastEtag ? { etag: lastEtag } : {}),
 				},
 			});
+			// Observe the promise without awaiting it: pi rejects this with an
+			// AbortError on every superseded refresh, and an unobserved rejection
+			// terminates the whole pi process. try/catch alone only covers a
+			// synchronous throw, which is how that crash shipped.
+			void Promise.resolve(published).catch(() => {});
 		} catch {
 			/* persisting is best-effort; the live list is what matters */
 		}

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2
+
+Never drop the promise `context.publish` returns. pi implements the callback as
+`raceWithAbortSignal(queued, signal)`, so it REJECTS with an `AbortError` every time
+a newer refresh supersedes this one — routine, not a failure. The call was made
+fire-and-forget inside a `try/catch`, and a `try/catch` only catches a synchronous
+throw, so the rejection escaped as an unhandled rejection and Node killed the whole
+pi process with `exit(1)`. The stack pointed into pi-core (where the reason is
+created), which made it look like a core bug; the contract violation was here.
+
+The promise is now observed (`void Promise.resolve(published).catch(() => {})`) while
+the fresh catalog is still returned immediately, and `publish` is typed
+`=> void | Promise<unknown>` so `tsc` can no longer hide the same mistake.
+
 ## 0.7.1
 
 Pass pi's abort signal into the catalog fetch. `refreshModels` receives a signal and
