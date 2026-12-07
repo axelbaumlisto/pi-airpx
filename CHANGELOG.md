@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.4
+
+Stop accumulating `<read-files>` / `<modified-files>` across compactions on
+models with a context window smaller than 400k (e.g. `hyd-sm`, `kimi-k2.7-code`).
+In `session_before_compact`, `preparation.fileOps` is recomputed from only the
+current segment (`messagesToSummarize` + split-turn prefix) and old file-list
+blocks are stripped from `preparation.previousSummary`. On long sessions this
+cuts the compaction summary from ~245k chars (~45% of a 200k window) to ~15k
+chars (~16%). Models with context windows >= 400k keep pi's default behavior.
+
 ## 0.7.3
 
 Same behaviour as 0.7.2, stated once. The publish contract moved into

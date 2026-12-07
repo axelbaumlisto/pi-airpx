@@ -53,6 +53,7 @@ import {
 	resolveCatalog,
 	resolveKey as resolveKeyPolicy,
 } from "../src/catalog.ts";
+import { resetAccumulatedFileOps } from "../src/compaction.ts";
 import { type PiModel, type ProxyModel, mapCatalog, pickerPatterns } from "../src/map.ts";
 
 // PROVIDER is imported from src/catalog.ts: the provider id doubles as the
@@ -349,6 +350,12 @@ function syncPickerScope(rows: ProxyModel[]): void {
 	}
 }
 
+function registerCompactionHook(pi: ExtensionAPI): void {
+	pi.on("session_before_compact", (event, ctx) => {
+		resetAccumulatedFileOps(event.preparation, ctx.model?.contextWindow);
+	});
+}
+
 // ── provider registration ────────────────────────────────────────────────────
 
 /** Register (or replace) the provider with a given (possibly empty) model list. */
@@ -458,5 +465,6 @@ async function loadAndRegister(pi: ExtensionAPI, key: string | undefined): Promi
 // ── async factory (must NEVER throw) ─────────────────────────────────────────
 
 export default async function (pi: ExtensionAPI): Promise<void> {
+	registerCompactionHook(pi);
 	await loadAndRegister(pi, resolveKey());
 }
